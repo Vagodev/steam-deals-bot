@@ -94,9 +94,9 @@ Configuração padrão:
 - Região da loja: `STEAM_COUNTRY=br`.
 - Idioma: `STEAM_LANGUAGE=brazilian`.
 
-O coletor combina a vitrine de ofertas especiais com a busca paginada de promoções e uma busca adicional de ofertas temporariamente gratuitas. A Steam não oferece uma API pública que garanta a enumeração de 100% de todos os descontos ativos; portanto, a cobertura depende dos dados públicos disponibilizados pela loja. O bot não deve ser interpretado como uma listagem oficial e exaustiva de todo o catálogo.
+O coletor combina a vitrine de ofertas especiais com um crawler da busca pública da Steam Store. O crawler percorre a categoria de jogos em cinco ordenações independentes — relevância padrão, menor preço, maior preço, avaliações e lançamentos recentes — e consolida os resultados por AppID. Com os padrões atuais, são até 15 páginas de 50 resultados por ordenação (até 3.750 posições brutas por ciclo, antes da deduplicação), além da vitrine de destaques e da busca de ofertas temporariamente gratuitas. A Steam não oferece uma API pública que garanta a enumeração de 100% de todos os descontos ativos; portanto, a cobertura depende dos dados públicos disponibilizados pela loja. O bot não deve ser interpretado como uma listagem oficial e exaustiva de todo o catálogo.
 
-O intervalo de 15 minutos é o padrão. Reduzi-lo agressivamente pode causar limitação de requisições ou instabilidade no acesso à Steam.
+O intervalo de 15 minutos é o padrão. Cada ciclo pode fazer até 75 consultas paginadas (5 ordenações × 15 páginas), com pausa de 1,2 segundo entre páginas. O crawler tolera falhas isoladas, registra varreduras incompletas e preserva o último snapshot confiável quando a cobertura fica abaixo do mínimo. Reduzir o intervalo ou aumentar excessivamente as páginas pode causar limitação de requisições ou instabilidade no acesso à Steam.
 
 ### Jogos grátis por tempo limitado
 
