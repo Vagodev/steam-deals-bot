@@ -4,13 +4,22 @@ Bot Discord e painel web para monitorar ofertas da Steam Brasil.
 
 ## Recursos
 - Coleta paginada de ofertas especiais da Steam Store (Brasil/BRL).
-- Embeds premium no Discord e deduplicação de alertas.
+- Embeds premium no Discord e deduplicação de alertas por servidor.
+- Painel web protegido por senha, com visão geral, métricas, listagem de ofertas com filtros e catálogo de jogos.
+- API interna do painel para resumo, busca/filtragem de ofertas e consulta das observações de preço por AppID.
 - Histórico de preços observados pelo próprio bot no PostgreSQL.
 - Slash commands: `/promocoes`, `/buscar`, `/preco`, `/monitorar`, `/favoritos`, `/ofertas_gratis`, `/top_descontos`, `/status`.
-- Painel web protegido por senha: ofertas recentes, métricas e jogos catalogados.
 - Docker e configuração Railway.
 
 **Cobertura:** a Steam não oferece um endpoint público oficial que garanta um feed completo de todos os descontos ativos do catálogo inteiro. O coletor percorre páginas de busca de ofertas especiais e complementa com a vitrine de ofertas. A cobertura é ampla, mas não é uma garantia de 100% do catálogo.
+
+## Painel web
+- `/`: visão geral e ofertas observadas recentemente.
+- `/offers`: filtros por nome/AppID, desconto mínimo, preço máximo, jogos gratuitos e ordenação.
+- `/games`: catálogo de jogos já encontrados pelo coletor.
+- `/api/summary`, `/api/offers` e `/api/history/{app_id}`: endpoints internos protegidos pela sessão do painel.
+
+Os valores e o histórico refletem somente o que o scanner observou desde sua instalação. A listagem do painel não deve ser interpretada como cobertura integral do catálogo Steam.
 
 ## Rodar localmente
 1. Copie `.env.example` para `.env` e preencha as credenciais.
