@@ -5,7 +5,7 @@ from discord.ext import commands
 from sqlalchemy import select, desc
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer, TrackedGame
+from app.models import Game, Offer, TrackedGame, GuildPriceAlert
 from app.repository import latest_offers, stats
 from app.steam import SteamClient
 
