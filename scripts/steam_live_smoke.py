@@ -26,12 +26,23 @@ async def main():
                 f"Specials page status={page.status_code} bytes={len(page.content)} title={soup.title.get_text(' ', strip=True) if soup.title else 'missing'}",
                 f"app hrefs={len(app_hrefs)} data-ds-appid={len(data_app_ids)}",
             ])
-            for token in ["Cyberpunk 2077", "data-ds-appid", "discount_pct", "sale_page_purchase_item", "g_rgSpecials", "specials"]:
+            for token in ["data-ds-appid", "discount_pct", "discount_final_price", "discount_original_price", "specials"]:
                 diagnostics.append(f"token {token!r} count={html.count(token)}")
-            for token in ["Cyberpunk 2077", "sale_page_purchase_item", "data-ds-appid"]:
-                pos = html.find(token)
-                if pos >= 0:
-                    diagnostics.append(f"context {token!r}: {html[max(0, pos-300):pos+500]}")
+            for anchor in soup.select('a[href*="/app/"]')[:5]:
+                chain = []
+                node = anchor
+                for _ in range(4):
+                    if node is None:
+                        break
+                    chain.append((node.name, node.get("class"), node.get("href")))
+                    node = node.parent
+                diagnostics.append(f"APP ANCHOR: href={anchor.get('href')} chain={chain} text={anchor.get_text(' ', strip=True)[:180]}")
+            for node in soup.select(".discount_pct")[:3]:
+                parent = node
+                for _ in range(3):
+                    if parent.parent is not None:
+                        parent = parent.parent
+                diagnostics.append(f"DISCOUNT NODE PARENT: tag={parent.name} class={parent.get('class')} text={parent.get_text(' ', strip=True)[:300]}")
 
             featured = await client.get(f"{BASE}/api/featuredcategories/", params={"cc": "BR", "l": "brazilian"})
             featured_payload = featured.json()
