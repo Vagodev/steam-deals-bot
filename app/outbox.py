@@ -1,4 +1,5 @@
 import json
+import hashlib
 import logging
 from datetime import timedelta
 
@@ -225,7 +226,8 @@ def outbox_backoff_seconds(attempts: int, item_id: int = 0) -> int:
     exponent = max(0, min(int(attempts) - 1, 20))
     base = min(OUTBOX_MAX_BACKOFF_SECONDS, OUTBOX_BASE_BACKOFF_SECONDS * (2 ** exponent))
     # Jitter estável evita sincronizar milhares de mensagens após uma indisponibilidade.
-    jitter_percent = (abs(hash((int(item_id), int(attempts)))) % 21) - 10
+    jitter_seed = hashlib.sha256(f"{int(item_id)}:{int(attempts)}".encode()).hexdigest()[:8]
+    jitter_percent = (int(jitter_seed, 16) % 21) - 10
     return max(1, min(OUTBOX_MAX_BACKOFF_SECONDS, int(base * (1 + jitter_percent / 100))))
 
 
@@ -274,13 +276,6 @@ async def deliver_pending_outbox(limit=100):
                 if state is None:
                     state = DiscordOutboxState(outbox_id=row.id)
                     session.add(state)
-                attempt_number = row.attempts + 1
-                state.last_attempt_at = utcnow()
-                # Se o processo cair durante o envio, a mesma mensagem não será repetida imediatamente.
-                state.next_attempt_at = state.last_attempt_at + timedelta(
-                    seconds=outbox_backoff_seconds(attempt_number, row.id)
-                )
-                row.attempts = attempt_number
                 if item["guild_id"] != 0:
                     config = await session.get(GuildConfig, item["guild_id"])
                     if config is None or not config.notifications_enabled:
@@ -290,6 +285,13 @@ async def deliver_pending_outbox(limit=100):
                     if row.channel_id != config.channel_id:
                         row.channel_id = config.channel_id
                         item["channel_id"] = config.channel_id
+                attempt_number = row.attempts + 1
+                state.last_attempt_at = utcnow()
+                # Se o processo cair durante o envio, a mesma mensagem não será repetida imediatamente.
+                state.next_attempt_at = state.last_attempt_at + timedelta(
+                    seconds=outbox_backoff_seconds(attempt_number, row.id)
+                )
+                row.attempts = attempt_number
                 await session.commit()
 
             channel = await _resolve_channel(item["channel_id"])
