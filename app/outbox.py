@@ -1,5 +1,6 @@
 import json
 import hashlib
+import time
 import logging
 from datetime import timedelta
 
@@ -7,7 +8,7 @@ import discord
 from sqlalchemy import select, or_
 
 from app.db import SessionLocal
-from app.models import DiscordOutbox, DiscordOutboxState, GuildConfig, GuildNotification, GuildPriceChangeNotification, Notification, utcnow
+from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, GuildConfig, GuildNotification, GuildPriceChangeNotification, Notification, utcnow
 from app.discord_bot import bot, brl
 
 log = logging.getLogger(__name__)
@@ -267,6 +268,8 @@ async def deliver_pending_outbox(limit=100):
     delivered = 0
     for item in pending:
         payload = None
+        attempt_started = time.monotonic()
+        attempt_number = 0
         try:
             async with SessionLocal() as session:
                 row = await session.get(DiscordOutbox, item["id"])
@@ -320,6 +323,11 @@ async def deliver_pending_outbox(limit=100):
                     row.discord_message_id = str(message.id)
                     row.sent_at = utcnow()
                     row.last_error = None
+                    session.add(DiscordOutboxAttempt(
+                        outbox_id=row.id, guild_id=row.guild_id,
+                        attempt_number=row.attempts, outcome="success",
+                        duration_ms=max(0, int((time.monotonic() - attempt_started) * 1000)),
+                    ))
                     if state is not None:
                         state.next_attempt_at = None
                         state.dead_at = None
@@ -362,5 +370,11 @@ async def deliver_pending_outbox(limit=100):
                             seconds=outbox_backoff_seconds(row.attempts, row.id)
                         )
                     row.last_error = type(exc).__name__[:300]
+                    session.add(DiscordOutboxAttempt(
+                        outbox_id=row.id, guild_id=row.guild_id,
+                        attempt_number=row.attempts, outcome="failure",
+                        duration_ms=max(0, int((time.monotonic() - attempt_started) * 1000)),
+                        error_class=type(exc).__name__[:100],
+                    ))
                     await session.commit()
     return delivered
