@@ -37,7 +37,7 @@ svg{width:100%;height:auto;min-height:180px}.history{display:grid;gap:8px}
 .entry{display:flex;justify-content:space-between;border-bottom:1px solid #2c4351;padding:9px 0}
 @media(max-width:600px){body{padding:16px}.game img{width:110px}}
 </style><main><nav><a href="/">Visão geral</a><a href="/offers">Ofertas</a><a href="/calendar">Calendário</a><a href="/games">Jogos</a><a href="/favorites">★ Favoritos</a><a href="/logout">Sair</a></nav>
-<section class="panel game"><img src="__IMAGE__" alt=""><div><h1>__NAME__</h1><p class="muted">AppID __APPID__</p><a href="__STORE__" target="_blank" rel="noopener">Abrir na Steam ↗</a><p><button id="favorite" type="button">☆ Adicionar aos favoritos</button></p></div></section>
+<section class="panel game"><img src="__IMAGE__" alt=""><div><h1>__NAME__</h1><p class="muted">AppID __APPID__</p><a href="__STORE__" target="_blank" rel="noopener">Abrir na Steam ↗</a><p><a href="/alerts?app_id=__APPID__">◉ Criar alerta de preço para este jogo</a></p><p><button id="favorite" type="button">☆ Adicionar aos favoritos</button></p></div></section>
 <section class="panel"><h2>Histórico de preços observado</h2><p class="muted">Registros coletados pelo bot. Não representam o histórico completo da Steam.</p>
 <div id="summary" class="muted">Carregando observações…</div><svg id="chart" viewBox="0 0 900 310" role="img" aria-label="Gráfico de evolução do preço"></svg><div id="entries" class="history"></div></section>
 <script>
