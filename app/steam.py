@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import httpx
 from app.config import settings
 
@@ -11,7 +12,11 @@ class SteamClient:
         self.last_crawl_complete = True
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
-            headers={"User-Agent": "SteamDealsBot/1.0 (Discord deals notifier)"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Referer": "https://store.steampowered.com/specials/",
+                "X-Requested-With": "XMLHttpRequest",
+            },
             follow_redirects=True,
         )
 
@@ -53,6 +58,64 @@ class SteamClient:
         data = r.json()
         return [x for item in data.get("specials", {}).get("items", []) if (x := self.normalize(item))]
 
+    async def specials_page_batches(self):
+        """Coleta os cards reais da página /specials e valida preços via App Details em BRL."""
+        import re
+        from bs4 import BeautifulSoup
+
+        response = await self.client.get(f"{BASE}/specials/", params={
+            "recnextbatch": 3,
+            "snr": "1_4_4_",
+            "cc": settings.steam_country.upper(),
+            "l": settings.steam_language,
+        })
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        anchors = soup.select('a[href*="/app/"]')
+        if not anchors:
+            raise ValueError("A página /specials da Steam não retornou cards de jogos")
+
+        found = {}
+        self.specials_checked_app_ids = set()
+        candidates = 0
+        failed_details = 0
+
+        for anchor in anchors:
+            match = re.search(r"/app/(\d+)", anchor.get("href", ""))
+            if not match:
+                continue
+            app_id = int(match.group(1))
+            if app_id in self.specials_checked_app_ids:
+                continue
+
+            sale_node = anchor.select_one(
+                "[aria-label*='desconto'], [aria-label*='discount'], "
+                "[class*='StoreSalePriceWidgetContainer']"
+            )
+            if not sale_node:
+                continue
+
+            candidates += 1
+            self.specials_checked_app_ids.add(app_id)
+            try:
+                deal = await self.app_details(app_id)
+                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
+                    found[app_id] = deal
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                failed_details += 1
+                log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
+            await asyncio.sleep(settings.request_delay_seconds)
+
+        if candidates == 0:
+            raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
+
+        complete = failed_details == 0
+        log.info(
+            "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, %s falhas de detalhes",
+            candidates, len(found), failed_details,
+        )
+        return list(found.values()), complete
+
     async def paginated_specials(self):
         """Varre a busca pública de promoções em várias ordenações para ampliar a cobertura.
 
@@ -61,6 +124,14 @@ class SteamClient:
         os resultados válidos das demais.
         """
         found = {}
+        specials_page_complete = False
+        try:
+            page_items, specials_page_complete = await self.specials_page_batches()
+            for item in page_items:
+                found[item["app_id"]] = item
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            log.warning("Hub /specials indisponível; usando busca complementar: %s", type(exc).__name__)
+
         sort_orders = (
             None,           # relevância padrão da Steam
             "Price_ASC",    # menor preço primeiro
@@ -102,14 +173,32 @@ class SteamClient:
                         break
 
                     page_count = 0
+                    checked_ids = getattr(self, "specials_checked_app_ids", set())
                     for item in items:
-                        normalized = self.normalize(item)
-                        if not normalized:
+                        # A resposta atual do search/results contém nome/logo;
+                        # o AppID vem no caminho da imagem. O preço BRL é validado
+                        # separadamente pelo endpoint oficial appdetails.
+                        raw_id = item.get("id") or item.get("appid")
+                        if not raw_id:
+                            logo = str(item.get("logo") or "")
+                            match = re.search(r"/apps/(\d+)/", logo)
+                            raw_id = match.group(1) if match else None
+                        try:
+                            app_id = int(raw_id) if raw_id else None
+                        except (TypeError, ValueError):
+                            app_id = None
+                        if not app_id or app_id in checked_ids:
                             continue
-                        app_id = normalized["app_id"]
+                        checked_ids.add(app_id)
+                        try:
+                            normalized = await self.app_details(app_id)
+                        except (httpx.HTTPError, ValueError, TypeError) as exc:
+                            sweep_complete = False
+                            log.warning("AppDetails complementar falhou para %s: %s", app_id, type(exc).__name__)
+                            continue
+                        if not normalized or normalized["discount_percent"] <= 0 or normalized["original_cents"] <= normalized["final_cents"]:
+                            continue
                         previous = found.get(app_id)
-                        # Se a mesma oferta vier de mais de uma ordenação,
-                        # preserva o registro com maior desconto e menor preço.
                         if previous is None or (
                             normalized["discount_percent"], -normalized["final_cents"]
                         ) > (
@@ -117,6 +206,7 @@ class SteamClient:
                         ):
                             found[app_id] = normalized
                         page_count += 1
+                        await asyncio.sleep(settings.request_delay_seconds)
                     sweep_found += page_count
 
                     total = int(payload.get("total", payload.get("total_count", 0)) or 0)
@@ -146,7 +236,7 @@ class SteamClient:
         if successful_sweeps == 0:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
-        self.last_crawl_complete = successful_sweeps >= 3
+        self.last_crawl_complete = specials_page_complete or successful_sweeps >= 3
         if failed_sweeps:
             log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
         log.info(
@@ -261,6 +351,8 @@ class SteamClient:
         p = data.get("price_overview")
         if not p:
             return None
+        if settings.steam_country.lower() == "br" and p.get("currency") != "BRL":
+            raise ValueError(f"Steam retornou moeda inesperada para o Brasil: {p.get('currency')}")
         return self.normalize({
             "id": app_id, "name": data.get("name"), "final_price": p.get("final"),
             "original_price": p.get("initial"), "discount_percent": p.get("discount_percent"),

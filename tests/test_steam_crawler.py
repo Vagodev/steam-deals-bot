@@ -7,13 +7,16 @@ from app.steam import SteamClient
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload=None, text=""):
         self.payload = payload
+        self.text = text
 
     def raise_for_status(self):
         return None
 
     def json(self):
+        if self.payload is None:
+            raise ValueError("not JSON")
         return self.payload
 
 
@@ -22,52 +25,99 @@ class FakeHttpClient:
         self.calls = []
 
     async def get(self, url, params):
-        self.calls.append(dict(params))
-        sort = params.get("sort_by", "Relevance")
-        page = params["start"] // params["count"]
-        if page == 0:
-            items = [
-                {
-                    "id": 440, "name": "Team Fortress 2",
-                    "final_price": 500, "original_price": 1000,
-                    "discount_percent": 50,
-                },
-                {
-                    "id": 1000 + len(self.calls), "name": f"Game {len(self.calls)}",
-                    "final_price": 700, "original_price": 1000,
-                    "discount_percent": 30,
-                },
-            ]
-        else:
-            items = [{
-                "id": 9000 + len(self.calls), "name": f"Page two {sort}",
-                "final_price": 800, "original_price": 1000,
-                "discount_percent": 20,
-            }]
-        return FakeResponse({"items": items, "total": 3})
+        self.calls.append((url, dict(params)))
+        if url.endswith("/specials/"):
+            return FakeResponse(text='''
+            <a href="https://store.steampowered.com/app/440/">
+              <img alt="Team Fortress 2" src="https://cdn.example/440.jpg">
+              <div aria-label="50% de desconto. Preço normal: $9.99. Com desconto: $4.99.">
+                -50% $9.99 $4.99
+              </div>
+            </a>
+            <a href="https://store.steampowered.com/app/730/">
+              <img alt="Counter-Strike" src="https://cdn.example/730.jpg">
+              <div aria-label="25% de desconto. Preço normal: $39.99. Com desconto: $29.99.">
+                -25% $39.99 $29.99
+              </div>
+            </a>
+            ''')
+
+        if url.endswith("/api/appdetails"):
+            app_id = int(params["appids"])
+            prices = {
+                440: {"initial": 999, "final": 499, "discount_percent": 50},
+                730: {"initial": 3999, "final": 2999, "discount_percent": 25},
+            }
+            return FakeResponse({
+                str(app_id): {
+                    "success": True,
+                    "data": {
+                        "name": {440: "Team Fortress 2", 730: "Counter-Strike"}[app_id],
+                        "price_overview": {"currency": "BRL", **prices[app_id]},
+                        "header_image": f"https://cdn.example/{app_id}-header.jpg",
+                    },
+                }
+            })
+
+        if url.endswith("/search/results/"):
+            return FakeResponse({"items": [
+                {"name": "Team Fortress 2", "logo": "https://cdn.example/steam/apps/440/logo.jpg"},
+            ]})
+
+        raise AssertionError(f"Unexpected Steam endpoint: {url}")
 
 
-def test_paginated_specials_crawls_multiple_store_sort_orders(monkeypatch):
-    monkeypatch.setattr(steam_module.settings, "max_scan_pages", 3)
-    monkeypatch.setattr(steam_module.settings, "page_size", 2)
+def test_paginated_specials_parses_live_page_and_uses_brl_prices(monkeypatch):
+    monkeypatch.setattr(steam_module.settings, "max_scan_pages", 1)
+    monkeypatch.setattr(steam_module.settings, "page_size", 50)
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
     monkeypatch.setattr(steam_module.settings, "request_delay_seconds", 0)
+
     async def no_sleep(_):
         return None
-    monkeypatch.setattr(steam_module.asyncio, "sleep", no_sleep)
 
+    monkeypatch.setattr(steam_module.asyncio, "sleep", no_sleep)
     client = object.__new__(SteamClient)
     client.client = FakeHttpClient()
 
     results = asyncio.run(client.paginated_specials())
 
     assert client.last_crawl_complete is True
-    assert len(client.client.calls) == 10
-    assert {call.get("sort_by", "Relevance") for call in client.client.calls} == {
-        "Relevance", "Price_ASC", "Price_DESC", "Reviews_DESC", "Released_DESC"
-    }
-    assert all(call["specials"] == 1 and call["category1"] == 998 for call in client.client.calls)
+    assert len([call for call in client.client.calls if call[0].endswith("/specials/")]) == 1
+    assert len([call for call in client.client.calls if call[0].endswith("/api/appdetails")]) == 2
+    assert len([call for call in client.client.calls if call[0].endswith("/search/results/")]) == 5
+
     team_fortress = next(item for item in results if item["app_id"] == 440)
-    assert team_fortress["discount_percent"] == 50
+    assert team_fortress["name"] == "Team Fortress 2"
+    assert team_fortress["final_cents"] == 499
+    assert team_fortress["original_cents"] == 999
+    counter_strike = next(item for item in results if item["app_id"] == 730)
+    assert counter_strike["final_cents"] == 2999
+    assert counter_strike["original_cents"] == 3999
+
+
+def test_app_details_rejects_non_brl_prices_for_brazil(monkeypatch):
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+
+    class UsdClient:
+        async def get(self, url, params):
+            return FakeResponse({
+                "440": {
+                    "success": True,
+                    "data": {
+                        "name": "Team Fortress 2",
+                        "price_overview": {
+                            "currency": "USD", "initial": 999, "final": 499,
+                            "discount_percent": 50,
+                        },
+                    },
+                }
+            })
+
+    client = object.__new__(SteamClient)
+    client.client = UsdClient()
+    with pytest.raises(ValueError, match="moeda inesperada"):
+        asyncio.run(client.app_details(440))
 
 
 def test_paginated_specials_fails_only_when_every_sweep_fails(monkeypatch):
