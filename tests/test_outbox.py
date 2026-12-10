@@ -2,7 +2,7 @@ import asyncio
 
 from sqlalchemy import UniqueConstraint
 
-from app.models import DiscordOutbox, DiscordOutboxState
+from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt
 from app.outbox import (
     build_guild_price_alert_payload, build_guild_promotion_payload,
     build_guild_price_change_payload, enqueue_guild_price_alert, enqueue_legacy_promotion,
@@ -212,3 +212,9 @@ def test_outbox_state_uses_a_separate_table_and_does_not_change_legacy_columns()
     assert "next_attempt_at" in DiscordOutboxState.__table__.columns
     assert "dead_at" in DiscordOutboxState.__table__.columns
     assert "next_attempt_at" not in DiscordOutbox.__table__.columns
+
+
+def test_outbox_attempt_metrics_have_separate_persistent_table():
+    assert DiscordOutboxAttempt.__tablename__ == "discord_outbox_attempts"
+    assert {"outbox_id", "guild_id", "attempt_number", "outcome", "duration_ms", "error_class", "attempted_at"} <= set(DiscordOutboxAttempt.__table__.columns.keys())
+    assert "duration_ms" in DiscordOutboxAttempt.__table__.columns
