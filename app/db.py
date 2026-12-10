@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import text
 from app.config import settings
 
 url = settings.database_url
@@ -17,3 +18,5 @@ async def init_db():
     from app import models
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if engine.dialect.name == "postgresql":
+            await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '[]'"))
