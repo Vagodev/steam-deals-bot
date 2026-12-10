@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 import discord
-from sqlalchemy import select, desc, text
+from sqlalchemy import select, desc, text, delete
 from app.config import settings
 from app.db import SessionLocal, engine
 from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, utcnow
@@ -159,7 +159,7 @@ async def _scan_once_unlocked():
             # Só substitui o snapshot se as duas fontes responderam. Uma falha
             # parcial da Steam não deve apagar promoções válidas do painel.
             if sources_ok == 2:
-                await session.execute(__import__("sqlalchemy").delete(CurrentPromotion))
+                await session.execute(delete(CurrentPromotion))
                 for item in items.values():
                     session.add(CurrentPromotion(
                         app_id=item["app_id"], original_cents=item["original_cents"],
