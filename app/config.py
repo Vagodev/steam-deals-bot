@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+import secrets
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -8,9 +9,9 @@ class Settings(BaseSettings):
     discord_guild_id: int = 0
     database_url: str = "sqlite+aiosqlite:///./steamdeals.db"
     dashboard_username: str = "admin"
-    dashboard_password: str = "change-me"
-    session_secret: str = "change-this-secret-in-production"
-    cookie_secure: bool = False
+    dashboard_password: str = ""
+    session_secret: str = Field(default_factory=lambda: secrets.token_urlsafe(48), min_length=32)
+    cookie_secure: bool = True
     steam_country: str = "br"
     steam_language: str = "brazilian"
     scan_interval_seconds: int = Field(default=900, ge=60)
