@@ -154,6 +154,7 @@ async def enqueue_guild_free_promotion(session, config, item):
         "title": f"🎁 {item['name']}"[:256], "url": item["store_url"],
         "description": description, "color": 0x57F287,
         "fields": [
+            {"name": "🎮 Categoria", "value": " · ".join(str(x) for x in (item.get("categories") or ["Não informada"])[:4]), "inline": False},
             {"name": "Oferta", "value": label, "inline": True},
             {"name": "Preço normal", "value": brl(item.get("original_cents", 0)), "inline": True},
         ],
