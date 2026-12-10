@@ -262,3 +262,27 @@ def test_outbox_channel_resolution_preserves_underlying_error_class():
     from app.outbox import ChannelResolutionError, outbox_error_code
     error = ChannelResolutionError("Forbidden")
     assert outbox_error_code(error) == "Forbidden"
+
+
+
+def test_discord_connection_diagnostic_reports_disabled_integration():
+    from app.outbox import diagnose_discord_connection
+    result = diagnose_discord_connection(False, False)
+    assert result["status"] == "disabled"
+    assert result["latency_ms"] is None
+
+
+def test_discord_connection_diagnostic_reports_disconnected_client():
+    from app.outbox import diagnose_discord_connection
+    result = diagnose_discord_connection(True, False)
+    assert result["status"] == "disconnected"
+    assert "indisponibilidade global" in result["detail"]
+
+
+def test_discord_connection_diagnostic_reports_live_latency_and_guilds():
+    from app.outbox import diagnose_discord_connection
+    result = diagnose_discord_connection(True, True, 0.0425, 7)
+    assert result["status"] == "online"
+    assert result["latency_ms"] == 42.5
+    assert result["guild_count"] == 7
+    assert "não confirma permissões individuais" in result["detail"]
