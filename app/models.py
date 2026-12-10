@@ -170,3 +170,26 @@ class OperationalEvent(Base):
     event_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     message: Mapped[str] = mapped_column(String(300), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class OperationalAlertConfig(Base):
+    """Thresholds configurable from the administrative dashboard."""
+    __tablename__ = "operational_alert_config"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    scanner_stale_multiplier: Mapped[float] = mapped_column(Float, default=2.0, nullable=False)
+    consecutive_error_threshold: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    discord_grace_seconds: Mapped[int] = mapped_column(Integer, default=120, nullable=False)
+
+
+class OperationalAlert(Base):
+    """Current and resolved operational alerts, deduplicated by alert key."""
+    __tablename__ = "operational_alerts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    alert_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    source: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(10), nullable=False)
+    message: Mapped[str] = mapped_column(String(300), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
