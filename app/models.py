@@ -79,3 +79,16 @@ class DashboardFavorite(Base):
     app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     game = relationship("Game")
+
+
+class PriceAlert(Base):
+    """Alerta de preço-alvo criado no painel administrativo."""
+    __tablename__ = "price_alerts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True)
+    target_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triggered_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    game = relationship("Game")
