@@ -5,7 +5,7 @@ import discord
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import DiscordOutbox, utcnow
+from app.models import DiscordOutbox, GuildConfig, utcnow
 from app.discord_bot import bot, brl
 
 log = logging.getLogger(__name__)
@@ -74,6 +74,7 @@ async def deliver_pending_outbox(limit=100):
         )).scalars().all()
         pending = [{
             "id": row.id,
+            "guild_id": row.guild_id,
             "channel_id": row.channel_id,
             "payload": row.payload,
         } for row in rows]
@@ -81,6 +82,17 @@ async def deliver_pending_outbox(limit=100):
     delivered = 0
     for item in pending:
         try:
+            # Respeita pausa e canal mais recente do servidor antes da entrega.
+            async with SessionLocal() as session:
+                config = await session.get(GuildConfig, item["guild_id"])
+                row = await session.get(DiscordOutbox, item["id"])
+                if config is None or not config.notifications_enabled or row is None:
+                    continue
+                if row.channel_id != config.channel_id:
+                    row.channel_id = config.channel_id
+                    await session.commit()
+                item["channel_id"] = config.channel_id
+
             channel = await _resolve_channel(item["channel_id"])
             if channel is None:
                 raise RuntimeError("channel_unavailable")
