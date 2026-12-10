@@ -88,6 +88,7 @@ async def home(request: Request):
     body = header() + """
 <section><h1>Visão geral</h1><div class="muted">Acompanhe as ofertas que o scanner registrou na Steam.</div></section>
 <div class="stats" id="stats"><div class="stat"><small>Jogos catalogados</small><strong>—</strong></div><div class="stat"><small>Observações de ofertas</small><strong>—</strong></div><div class="stat"><small>Alertas enviados</small><strong>—</strong></div><div class="stat"><small>Ofertas com desconto</small><strong>—</strong></div></div>
+<div class="section-head"><div><h2>Próxima grande promoção</h2><div class="muted">Datas oficiais anunciadas pela Steam</div></div><a class="btn" href="/calendar">Calendário completo →</a></div><div class="panel" id="next-sale">Carregando calendário…</div>
 <div class="section-head"><div><h2>Ofertas recentes</h2><div class="muted">Últimos preços identificados pelo monitoramento</div></div><a class="btn" href="/offers">Ver todas as ofertas →</a></div>
 <div class="table-wrap"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Observado em</th></tr></thead><tbody id="recent"><tr><td colspan="5" class="empty">Carregando ofertas…</td></tr></tbody></table></div>
 <div class="foot">Os dados de histórico representam observações feitas pelo bot desde sua instalação, não o histórico completo da Steam.</div>
@@ -95,9 +96,10 @@ async def home(request: Request):
 const fmt=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function row(x){return '<tr><td><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="/game/'+x.app_id+'">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div></div></div></td><td class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td class="price">'+fmt(x.final_cents)+'</td><td><span class="old">'+fmt(x.original_cents)+'</span></td><td class="muted">'+esc(x.observed_at)+'</td></tr>'}
-Promise.all([fetch('/api/summary'),fetch('/api/offers?limit=12')]).then(async r=>[await r[0].json(),await r[1].json()]).then(([s,o])=>{
+Promise.all([fetch('/api/summary'),fetch('/api/offers?limit=12'),fetch('/api/sales')]).then(async r=>[await r[0].json(),await r[1].json(),await r[2].json()]).then(([s,o,cal])=>{
 document.querySelector('#stats').innerHTML=[['Jogos catalogados',s.games],['Observações de ofertas',s.offers],['Alertas enviados',s.notifications],['Ofertas com desconto',s.discounted]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+Number(x[1]).toLocaleString('pt-BR')+'</strong></div>').join('');
 document.querySelector('#recent').innerHTML=o.items.length?o.items.map(row).join(''):'<tr><td colspan="5" class="empty">Nenhuma oferta registrada ainda.</td></tr>';
+const next=cal.events.find(e=>e.status==='upcoming');document.querySelector('#next-sale').innerHTML=next?'<h2>'+esc(next.name)+'</h2><p class="muted">'+esc(next.start_label)+' – '+esc(next.end_label)+'</p><strong style="font-size:24px;color:var(--green)">'+next.days_until+' dias</strong><div class="muted">até começar · data de Brasília</div><a href="/calendar">Ver todos os eventos →</a>':'<span class="muted">Nenhuma promoção futura com data confirmada.</span>';
 }).catch(()=>document.querySelector('#recent').innerHTML='<tr><td colspan="5" class="empty">Não foi possível carregar os dados.</td></tr>');
 </script>"""
     return HTMLResponse(shell("Visão geral", body))
