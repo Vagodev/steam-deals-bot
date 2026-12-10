@@ -21,7 +21,11 @@ Bot Discord e painel web para monitorar ofertas da Steam Brasil.
 
 Os valores e o histórico refletem somente o que o scanner observou desde sua instalação. A listagem do painel não deve ser interpretada como cobertura integral do catálogo Steam.
 
-## Alertas personalizados de preço\n- Acesse `/alerts` para criar alertas com preço-alvo em reais para jogos já catalogados.\n- O scanner verifica os alertas a cada ciclo e registra quando o preço observado fica igual ou abaixo do alvo. Cada alerta é acionado uma única vez; ele permanece no painel para consulta ou remoção.\n- Nesta etapa, os alertas são registrados no painel. O envio desses alertas personalizados para canais Discord será configurado em uma etapa posterior, sem interferir nos alertas gerais por servidor.\n\n## Calendário e histórico no painel
+## Alertas personalizados de preço\n- Acesse `/alerts` para criar alertas com preço-alvo em reais para jogos já catalogados.\n- O scanner verifica os alertas a cada ciclo e registra quando o preço observado fica igual ou abaixo do alvo. Cada alerta é acionado uma única vez; ele permanece no painel para consulta ou remoção.\n- Nesta etapa, os alertas são registrados no painel. O envio desses alertas personalizados para canais Discord será configurado em uma etapa posterior, sem interferir nos alertas gerais por servidor.\n\n## Inteligência do painel
+- Acesse `/insights` para acompanhar alertas ativos e atingidos, volume de observações recentes, maiores descontos e economia potencial estimada por unidade.
+- A economia potencial é uma estimativa calculada sobre a última oferta observada por jogo; não representa compras realizadas ou economia efetivamente obtida.
+
+## Calendário e histórico no painel
 - Acesse `/calendar` para ver promoções sazonais anunciadas oficialmente e a contagem regressiva em dias, usando a data de Brasília.
 - Clique no nome de um jogo na listagem de ofertas para abrir `/game/{app_id}` e visualizar as observações de preço coletadas pelo bot.
 - Datas de promoções são informadas pela documentação Steamworks e podem mudar; eventos ainda sem data confirmada não recebem contagem regressiva.
