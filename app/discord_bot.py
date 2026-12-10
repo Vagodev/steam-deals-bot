@@ -524,9 +524,6 @@ async def show_price_change_preferences(interaction: discord.Interaction):
         return
     async with SessionLocal() as session:
         preference = await session.get(GuildPriceChangePreference, interaction.guild_id)
-        count = await session.scalar(select(GuildWatchedGame.id).where(
-            GuildWatchedGame.guild_id == interaction.guild_id
-        ).count()) if False else None
         games = (await session.execute(select(GuildWatchedGame.app_id).where(
             GuildWatchedGame.guild_id == interaction.guild_id
         ))).all()
