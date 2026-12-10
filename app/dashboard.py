@@ -14,6 +14,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
+from app.outbox import diagnose_outbox_guild
 
 router = APIRouter()
 
@@ -427,6 +428,8 @@ const date=s=>s?new Date(s).toLocaleString('pt-BR'):'—';
 async function load(){
  const r=await fetch('/api/outbox');if(!r.ok)throw Error();
  const d=await r.json();
+ const dr=await fetch('/api/outbox/diagnostics');if(!dr.ok)throw Error();
+ d.diagnostics=(await dr.json()).diagnostics||[];
  document.querySelector('#delivery-window').textContent=d.metrics.window_label+' · '+d.metrics.attempts+' tentativas concluídas · '+d.metrics.success_rate+'% de sucesso · '+d.metrics.avg_duration_ms+' ms de duração média';
  document.querySelector('#guild-metrics').innerHTML=d.by_guild.length?d.by_guild.map(x=>'<tr><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</td><td>'+x.attempts+'</td><td>'+x.successes+'</td><td>'+x.failures+'</td><td>'+x.success_rate+'%</td><td>'+x.avg_duration_ms+' ms</td></tr>').join(''):'<tr><td colspan="6" class="empty">Ainda não há tentativas concluídas no período.</td></tr>';
  document.querySelector('#outbox-diagnostics').innerHTML=d.diagnostics.length?d.diagnostics.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</strong><strong>'+esc(x.label)+'</strong></div><div class="muted" style="margin:6px 0">'+esc(x.diagnosis)+'</div><div>'+esc(x.recommendation)+'</div><div class="muted" style="margin-top:8px">Pendentes: '+x.pending+' · Problemáticas: '+x.dead+' · Falhas (30 dias): '+x.failures+' · Canal(is): '+esc(x.channel_ids.join(', ')||'—')+'</div><div class="muted">Evidências: '+esc(Object.entries(x.error_counts).map(([k,v])=>k+' ('+v+')').join(', ')||'sem classe de erro')+'</div></div>').join(''):'<div class="empty">Nenhuma falha recente exige diagnóstico.</div>';
