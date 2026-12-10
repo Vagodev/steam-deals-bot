@@ -12,7 +12,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer
+from app.models import Game, CurrentPromotion
 from app.calendar import EVENTS
 
 router = APIRouter()
@@ -151,31 +151,28 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount",
                      limit: int = Query(default=500, ge=1, le=1000)):
     if not auth(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    latest = select(func.max(Offer.id).label("offer_id")).group_by(Offer.app_id).subquery()
     async with SessionLocal() as session:
-        query = select(Offer, Game).join(latest, latest.c.offer_id == Offer.id).join(Game, Game.app_id == Offer.app_id)
+        query = select(CurrentPromotion, Game).join(Game, Game.app_id == CurrentPromotion.app_id)
         if q.strip():
             term = f"%{q.strip()[:100]}%"
             query = query.where(Game.name.ilike(term))
-        total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        total = await session.scalar(select(func.count(CurrentPromotion.app_id))) or 0
         if sort == "price":
-            order = Offer.final_cents.asc()
+            order = CurrentPromotion.final_cents.asc()
         elif sort == "recent":
-            order = Offer.observed_at.desc()
+            order = CurrentPromotion.observed_at.desc()
         else:
-            order = Offer.discount_percent.desc()
-        rows = (await session.execute(query.order_by(order, Offer.observed_at.desc()).limit(limit))).all()
+            order = CurrentPromotion.discount_percent.desc()
+        rows = (await session.execute(query.order_by(order, CurrentPromotion.observed_at.desc()).limit(limit))).all()
         games_count = await session.scalar(select(func.count(Game.app_id))) or 0
+        latest_observed = await session.scalar(select(func.max(CurrentPromotion.observed_at)))
     items = []
-    latest_observed = None
-    for offer, game in rows:
-        observed = offer.observed_at
-        if observed:
-            latest_observed = max(latest_observed, observed) if latest_observed else observed
+    for promotion, game in rows:
+        observed = promotion.observed_at
         items.append({"app_id": int(game.app_id), "name": game.name, "image": game.header_image,
-                      "url": game.store_url, "discount": offer.discount_percent,
-                      "final_cents": offer.final_cents, "original_cents": offer.original_cents,
-                      "is_free": offer.is_free,
+                      "url": game.store_url, "discount": promotion.discount_percent,
+                      "final_cents": promotion.final_cents, "original_cents": promotion.original_cents,
+                      "is_free": promotion.is_free,
                       "observed_at": observed.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if observed else ""})
     last_scan = latest_observed.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if latest_observed else None
     return {"total": total, "catalogued_games": games_count, "last_scan": last_scan, "items": items}
