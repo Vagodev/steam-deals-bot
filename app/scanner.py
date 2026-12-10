@@ -182,11 +182,14 @@ async def _scan_once_unlocked():
                         final_cents=item["final_cents"], discount_percent=item["discount_percent"],
                         is_free=item["is_free"], observed_at=utcnow(),
                     ))
-                for config in guild_configs:
-                    await enqueue_guild_promotion(
-                        session, config, item,
-                        is_low and settings.historical_low_alerts,
-                    )
+                # Ofertas temporariamente gratuitas são notificadas pela categoria
+                # própria abaixo, evitando um alerta duplicado de desconto.
+                if not (item.get("is_free") and item.get("original_cents", 0) > 0):
+                    for config in guild_configs:
+                        await enqueue_guild_promotion(
+                            session, config, item,
+                            is_low and settings.historical_low_alerts,
+                        )
                 await session.flush()
 
             if free_source_ok:
