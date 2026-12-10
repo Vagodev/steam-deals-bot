@@ -11,6 +11,7 @@ from app.game_history import router as game_history_router
 from app.favorites import router as favorites_router
 from app.price_alerts import router as price_alerts_router
 from app.insights import router as insights_router
+from app.watchlist import router as watchlist_router
 from app.discord_bot import bot
 from app.scanner import scanner_loop
 
@@ -45,3 +46,4 @@ app.include_router(game_history_router)
 app.include_router(favorites_router)
 app.include_router(price_alerts_router)
 app.include_router(insights_router)
+app.include_router(watchlist_router)
