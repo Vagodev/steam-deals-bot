@@ -5,7 +5,8 @@ from pathlib import Path
 import httpx
 from bs4 import BeautifulSoup
 
-from app.config import settings\nfrom app.steam import BASE, SteamClient
+from app.config import settings
+from app.steam import BASE, SteamClient
 
 
 async def main():
