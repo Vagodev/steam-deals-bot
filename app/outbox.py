@@ -36,6 +36,9 @@ def build_guild_promotion_payload(item, historical_low=False):
         {"name": "Antes", "value": brl(item["original_cents"]), "inline": True},
         {"name": "Economia", "value": brl(max(0, item["original_cents"] - item["final_cents"])), "inline": True},
     ]
+    categories = item.get("categories") or []
+    if categories:
+        fields.append({"name": "🎮 Categoria", "value": " · ".join(str(x) for x in categories[:4]), "inline": False})
     if historical_low:
         fields.append({"name": "🏆 Histórico", "value": "Menor preço observado pelo bot", "inline": False})
     return {
