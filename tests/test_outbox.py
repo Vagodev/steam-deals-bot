@@ -2,7 +2,7 @@ import asyncio
 
 from sqlalchemy import UniqueConstraint
 
-from app.models import DiscordOutbox
+from app.models import DiscordOutbox, DiscordOutboxState
 from app.outbox import (
     build_guild_price_alert_payload, build_guild_promotion_payload,
     build_guild_price_change_payload, enqueue_guild_price_alert, enqueue_legacy_promotion,
@@ -183,3 +183,31 @@ def test_legacy_promotion_does_not_enqueue_existing_notification():
     queued = asyncio.run(enqueue_legacy_promotion(session, 888, item))
     assert queued is False
     assert session.added == []
+
+
+
+def test_outbox_backoff_grows_exponentially_and_has_six_hour_cap():
+    first = outbox_backoff_seconds(1, 10)
+    second = outbox_backoff_seconds(2, 10)
+    third = outbox_backoff_seconds(3, 10)
+    capped = outbox_backoff_seconds(30, 10)
+    assert 54 <= first <= 66
+    assert second > first
+    assert third > second
+    assert 0 < capped <= 6 * 60 * 60
+
+
+def test_outbox_backoff_jitter_is_stable_for_same_item_and_attempt():
+    assert outbox_backoff_seconds(4, 123) == outbox_backoff_seconds(4, 123)
+    assert outbox_backoff_seconds(4, 123) != outbox_backoff_seconds(4, 124)
+
+
+def test_outbox_retry_limit_is_eight_attempts():
+    assert OUTBOX_MAX_ATTEMPTS == 8
+
+
+def test_outbox_state_uses_a_separate_table_and_does_not_change_legacy_columns():
+    assert DiscordOutboxState.__tablename__ == "discord_outbox_state"
+    assert "next_attempt_at" in DiscordOutboxState.__table__.columns
+    assert "dead_at" in DiscordOutboxState.__table__.columns
+    assert "next_attempt_at" not in DiscordOutbox.__table__.columns
