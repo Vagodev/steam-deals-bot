@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, field_validator
 import secrets
 
 class Settings(BaseSettings):
@@ -24,5 +24,23 @@ class Settings(BaseSettings):
     historical_low_alerts: bool = True
     timezone: str = "America/Sao_Paulo"
     log_level: str = "INFO"
+
+    @field_validator("session_secret")
+    @classmethod
+    def reject_placeholder_session_secret(cls, value: str) -> str:
+        if value.strip().lower() in {
+            "replace-with-a-long-random-secret",
+            "replace-with-a-generated-secret",
+            "change-this-secret-in-production",
+        }:
+            raise ValueError("SESSION_SECRET deve ser exclusivo e aleatório; substitua o valor de exemplo.")
+        return value
+
+    @field_validator("dashboard_password")
+    @classmethod
+    def reject_placeholder_dashboard_password(cls, value: str) -> str:
+        if value.strip().lower() in {"change-me", "change-this-long-password", "admin", "password"}:
+            raise ValueError("DASHBOARD_PASSWORD não pode usar uma senha padrão ou de exemplo.")
+        return value
 
 settings = Settings()
