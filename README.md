@@ -88,6 +88,14 @@ Os alertas são deduplicados por servidor: uma oferta enviada em um servidor nã
 As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente na inicialização. Não é necessário apagar ou recriar o banco existente.
 
 
+### Monitoramento de variações de preço no Discord
+- Cada servidor pode manter sua própria lista, independente do monitoramento do painel e dos demais servidores.
+- Use `/monitorar_variacao appid:...` para acompanhar um jogo, `/desmonitorar_variacao appid:...` para removê-lo e `/jogos_monitorados` para consultar a lista.
+- Administradores podem configurar `/configurar_variacoes`: quedas, novos menores preços observados, aumentos e variação percentual mínima. `/configuracao_variacoes` mostra as preferências atuais.
+- Por padrão, quedas e novos menores preços são avisados; aumentos ficam desativados. A variação mínima padrão é 1%.
+- As mensagens usam o canal definido em `/configurar_canal` e respeitam `/pausar_alertas`. O envio é deduplicado por servidor e evento de preço.
+- A comparação é feita entre observações sucessivas do scanner. Um novo menor preço significa o menor valor observado pelo bot desde que começou a coletar, não necessariamente o menor preço histórico de toda a Steam.
+
 ### Alertas de preço no Discord
 - Em cada servidor, um administrador configura o canal com `/configurar_canal`.
 - Use `/alerta_preco appid:... preco:...` para criar um alerta de preço-alvo naquele servidor.
