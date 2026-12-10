@@ -88,6 +88,13 @@ Os alertas são deduplicados por servidor: uma oferta enviada em um servidor nã
 As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente na inicialização. Não é necessário apagar ou recriar o banco existente.
 
 
+## Saúde e monitoramento operacional
+- Acesse `/health` no dashboard para consultar o estado do scanner, Discord e PostgreSQL.
+- `/api/health` fornece status do sistema, tempo ativo, latência do banco e do Discord, servidores conectados, duração e resultado do último ciclo do scanner, erros e intervalo configurado.
+- A página atualiza os indicadores automaticamente a cada 15 segundos.
+- O estado do scanner é mantido em memória e reinicia junto com o processo; os contadores não são um histórico persistente de execuções.
+- O endpoint exige autenticação da sessão do dashboard. O health check do banco executa somente `SELECT 1`.
+
 ## Administração multi-servidor
 - Acesse `/servers` no dashboard para visualizar os servidores que configuraram `/configurar_canal`, seus canais, estado das notificações, jogos monitorados, alertas de preço e volume de mensagens enviadas.
 - O painel permite pausar ou retomar as notificações gerais de cada servidor individualmente. Essa ação equivale a `/pausar_alertas` e `/retomar_alertas` e não altera as preferências dos outros servidores.
