@@ -79,7 +79,8 @@ async def scan_once():
                 legacy_channel = await _get_channel(legacy_channel_id, channel_cache)
 
             for item in items.values():
-                offer, is_low = await save_offer(session, item)\n                await _check_price_alerts(session, item)
+                offer, is_low = await save_offer(session, item)
+                await _check_price_alerts(session, item)
 
                 # Destino legado, preservado para quem ainda usa DISCORD_CHANNEL_ID.
                 if (item["discount_percent"] >= settings.min_discount_percent
