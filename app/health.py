@@ -323,7 +323,7 @@ async def health_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/login", status_code=303)
     body = """
-<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav"><a href="/">Visão geral</a><a href="/servers">Servidores</a><a href="/health">Saúde do sistema</a><a href="/operations">Logs operacionais</a><a href="/logout">Sair</a></nav></header>
+<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav"><a href="/">Visão geral</a><a href="/servers">Servidores</a><a href="/health">Saúde do sistema</a><a href="/operations">Logs operacionais</a><a href="/admin-alerts">Alertas admin</a><a href="/logout">Sair</a></nav></header>
 <section><h1>Saúde do sistema</h1><div class="muted">Estado operacional do Discord, scanner da Steam e PostgreSQL.</div></section>
 <div class="stats" id="health-summary"><div class="stat"><small>Sistema</small><strong>—</strong></div><div class="stat"><small>Discord</small><strong>—</strong></div><div class="stat"><small>Scanner</small><strong>—</strong></div><div class="stat"><small>Banco de dados</small><strong>—</strong></div></div>
 <div class="grid2">
