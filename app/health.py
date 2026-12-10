@@ -86,6 +86,13 @@ async def operational_monitor_loop():
     """Evaluate operational thresholds periodically and resolve recovered alerts."""
     while True:
         try:
+            db_ok = True
+            try:
+                async with SessionLocal() as probe:
+                    await probe.execute(text("SELECT 1"))
+            except Exception:
+                db_ok = False
+                log.exception("Monitor operacional: PostgreSQL indisponível.")
             async with SessionLocal() as session:
                 config = await session.get(OperationalAlertConfig, 1)
                 if config is None:
@@ -116,11 +123,6 @@ async def operational_monitor_loop():
                     "O bot não está conectado ao Discord após o período de tolerância.",
                     discord_down
                 )
-                try:
-                    await session.execute(text("SELECT 1"))
-                    db_ok = True
-                except Exception:
-                    db_ok = False
                 await _set_operational_alert(
                     session, "database_unavailable", "database", "critical",
                     "O PostgreSQL não respondeu ao teste de conectividade.", not db_ok
