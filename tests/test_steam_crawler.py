@@ -50,7 +50,7 @@ class FakeHttpClient:
         if page == 0:
             items = [
                 {
-                    "id": 440, "name": "Team Fortress 2",
+                    "id": 1440, "name": "Team Fortress 2",
                     "final_price": 500, "original_price": 1000,
                     "discount_percent": 50,
                 },
