@@ -51,7 +51,7 @@ table{{width:100%;border-collapse:collapse;min-width:720px}}th,td{{padding:12px 
 
 
 def header(active="overview"):
-    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers"), ("/health", "♥ Saúde", "health"), ("/operations", "▤ Logs", "operations")]
+    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers"), ("/health", "♥ Saúde", "health"), ("/operations", "▤ Logs", "operations"), ("/admin-alerts", "⚠ Alertas admin", "admin-alerts")]
     nav = "".join(f'<a class="{"active" if key == active else ""}" href="{url}">{label}</a>' for url, label, key in links)
     return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<a href="/logout">Sair</a></nav></header>'
 
