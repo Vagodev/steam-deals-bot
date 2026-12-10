@@ -13,7 +13,7 @@ from app.price_alerts import router as price_alerts_router
 from app.insights import router as insights_router
 from app.watchlist import router as watchlist_router
 from app.watch_notifications import router as watch_notifications_router
-from app.health import router as health_router
+from app.health import router as health_router, operational_monitor_loop
 from app.discord_bot import bot
 from app.scanner import scanner_loop
 
@@ -25,12 +25,16 @@ log = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     await init_db()
     scanner_task = asyncio.create_task(scanner_loop(), name="steam-scanner")
+    operations_task = asyncio.create_task(operational_monitor_loop(), name="operational-monitor")
     discord_task = None
     if settings.discord_token:
         discord_task = asyncio.create_task(bot.start(settings.discord_token), name="discord-bot")
     else:
         log.warning("DISCORD_TOKEN ausente: painel ativo, bot Discord desligado.")
     yield
+    operations_task.cancel()
+    try: await operations_task
+    except asyncio.CancelledError: pass
     scanner_task.cancel()
     try: await scanner_task
     except asyncio.CancelledError: pass
