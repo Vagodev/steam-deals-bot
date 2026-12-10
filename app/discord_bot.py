@@ -5,7 +5,7 @@ from discord.ext import commands
 from sqlalchemy import select, desc
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer, TrackedGame
+from app.models import Game, Offer, TrackedGame, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceChangePreference
 from app.repository import latest_offers, stats
 from app.steam import SteamClient
 
@@ -21,6 +21,15 @@ class SteamDealsBot(commands.Bot):
     async def setup_hook(self):
         await self.tree.sync()
         log.info("Slash commands sincronizados.")
+    async def on_ready(self):
+        from app.health import record_operational_event
+        await record_operational_event("discord", "connected", "O bot conectou ao Discord.")
+        log.info("Discord conectado como %s.", self.user)
+
+    async def on_disconnect(self):
+        from app.health import record_operational_event
+        await record_operational_event("discord", "disconnected", "A conexão com o Discord foi interrompida.", "warning")
+        log.warning("Conexão com Discord interrompida.")
     async def close(self):
         await self.steam.close()
         await super().close()
@@ -158,10 +167,6 @@ async def _get_guild_config(guild_id: int):
     async with SessionLocal() as session:
         return await session.get(GuildConfig, guild_id)
 
-@bot.event
-async def on_ready():
-    log.info("BOT ONLINE: conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
-
 @bot.tree.command(name="configurar_canal", description="Define onde este servidor receberá promoções automáticas.")
 @app_commands.describe(canal="Canal de texto que receberá as promoções")
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -285,6 +290,223 @@ async def show_alert_config(interaction: discord.Interaction):
         ephemeral=True,
     )
 
+
+
+@bot.tree.command(name="alerta_preco", description="Cria um alerta quando um jogo atingir seu preço-alvo.")
+@app_commands.describe(appid="AppID do jogo (precisa estar catalogado)", preco="Preço-alvo em reais")
+async def create_guild_price_alert(
+    interaction: discord.Interaction,
+    appid: int,
+    preco: app_commands.Range[float, 0.01, 1000000.0],
+):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    target_cents = int(round(preco * 100))
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message(
+                "Configure primeiro o canal de notificações com `/configurar_canal`.", ephemeral=True
+            )
+            return
+        game = await session.get(Game, appid)
+        if game is None:
+            await interaction.response.send_message(
+                "Jogo ainda não catalogado. Aguarde aparecer no painel de ofertas e tente novamente.", ephemeral=True
+            )
+            return
+        alert = GuildPriceAlert(guild_id=interaction.guild_id, app_id=appid, target_cents=target_cents)
+        session.add(alert)
+        await session.commit()
+        alert_id = alert.id
+        game_name = game.name
+        channel_id = config.channel_id
+    channel = bot.get_channel(channel_id)
+    channel_text = channel.mention if channel else f"canal `{channel_id}`"
+    await interaction.response.send_message(
+        f"Alerta criado para **{game_name}** (AppID `{appid}`).\n"
+        f"Quando o preço chegar a **{brl(target_cents)}** ou menos, avisarei em {channel_text}. "
+        f"ID do alerta: `{alert_id}`.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="meus_alertas_preco", description="Lista os alertas de preço deste servidor.")
+async def list_guild_price_alerts(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        rows = await session.execute(
+            select(GuildPriceAlert, Game).join(Game, Game.app_id == GuildPriceAlert.app_id)
+            .where(GuildPriceAlert.guild_id == interaction.guild_id)
+            .order_by(desc(GuildPriceAlert.created_at), desc(GuildPriceAlert.id)).limit(20)
+        )
+        data = rows.all()
+    if not data:
+        await interaction.response.send_message("Este servidor ainda não tem alertas de preço.", ephemeral=True)
+        return
+    lines = []
+    for alert, game in data:
+        state = f"ATINGIDO por {brl(alert.triggered_price_cents)}" if alert.triggered_at else "monitorando"
+        lines.append(f"`{alert.id}` · **{game.name}** — alvo {brl(alert.target_cents)} · {state}")
+    await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+
+@bot.tree.command(name="remover_alerta_preco", description="Remove um alerta de preço deste servidor.")
+@app_commands.describe(alerta_id="ID exibido em /meus_alertas_preco")
+async def remove_guild_price_alert(interaction: discord.Interaction, alerta_id: int):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        alert = await session.scalar(select(GuildPriceAlert).where(
+            GuildPriceAlert.id == alerta_id,
+            GuildPriceAlert.guild_id == interaction.guild_id,
+        ))
+        if alert is not None:
+            await session.delete(alert)
+            await session.commit()
+    await interaction.response.send_message(
+        "Alerta removido." if alert else "Não encontrei esse alerta neste servidor.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="monitorar_variacao", description="Acompanha mudanças de preço de um jogo neste servidor.")
+@app_commands.describe(appid="AppID do jogo na Steam")
+async def monitor_guild_price_changes(interaction: discord.Interaction, appid: int):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.followup.send("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        game = await session.get(Game, appid)
+        if game is None:
+            try:
+                details = await bot.steam.app_details(appid)
+            except Exception:
+                log.exception("Não foi possível consultar AppID %s para monitoramento do servidor", appid)
+                details = None
+            if not details:
+                await interaction.followup.send("Não encontrei esse jogo na Steam. Confira o AppID.", ephemeral=True)
+                return
+            game = Game(
+                app_id=appid, name=details["name"], header_image=details.get("header_image"),
+                store_url=details["store_url"],
+            )
+            session.add(game)
+            await session.flush()
+        exists = await session.scalar(select(GuildWatchedGame).where(
+            GuildWatchedGame.guild_id == interaction.guild_id,
+            GuildWatchedGame.app_id == appid,
+        ))
+        if exists:
+            await interaction.followup.send(f"**{game.name}** já está sendo acompanhado neste servidor.", ephemeral=True)
+            return
+        session.add(GuildWatchedGame(guild_id=interaction.guild_id, app_id=appid))
+        await session.commit()
+        game_name = game.name
+    await interaction.followup.send(
+        f"Agora acompanho as variações de preço de **{game_name}** neste servidor. "
+        "Use `/configurar_variacoes` para escolher quais mudanças serão publicadas.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="desmonitorar_variacao", description="Para de acompanhar as mudanças de preço de um jogo.")
+@app_commands.describe(appid="AppID do jogo na Steam")
+async def unmonitor_guild_price_changes(interaction: discord.Interaction, appid: int):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        row = await session.scalar(select(GuildWatchedGame).where(
+            GuildWatchedGame.guild_id == interaction.guild_id,
+            GuildWatchedGame.app_id == appid,
+        ))
+        if row:
+            await session.delete(row)
+            await session.commit()
+    await interaction.response.send_message(
+        "Jogo removido do monitoramento de variações deste servidor." if row
+        else "Esse jogo não estava no monitoramento deste servidor.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="jogos_monitorados", description="Lista os jogos acompanhados por este servidor.")
+async def list_guild_price_change_watches(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        rows = await session.execute(
+            select(GuildWatchedGame, Game).join(Game, Game.app_id == GuildWatchedGame.app_id)
+            .where(GuildWatchedGame.guild_id == interaction.guild_id)
+            .order_by(Game.name.asc()).limit(40)
+        )
+        data = rows.all()
+    if not data:
+        await interaction.response.send_message(
+            "Este servidor ainda não acompanha jogos. Use `/monitorar_variacao appid:...`.",
+            ephemeral=True,
+        )
+        return
+    await interaction.response.send_message(
+        "**Jogos acompanhados neste servidor**\n" +
+        "\n".join(f"• [{game.name}]({game.store_url}) (`{game.app_id}`)" for watch, game in data),
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="configurar_variacoes", description="Configura os avisos de variação de preço deste servidor.")
+@app_commands.describe(
+    quedas="Avisar quando o preço cair sem ser um novo recorde",
+    novos_minimos="Avisar quando atingir um novo menor preço observado",
+    aumentos="Avisar quando o preço subir",
+    variacao_minima="Variação percentual mínima para enviar o aviso (0,1 a 100)",
+)
+@app_commands.checks.has_permissions(manage_guild=True)
+async def configure_price_changes(
+    interaction: discord.Interaction,
+    quedas: bool = True,
+    novos_minimos: bool = True,
+    aumentos: bool = False,
+    variacao_minima: app_commands.Range[float, 0.1, 100.0] = 1.0,
+):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        if await session.get(GuildConfig, interaction.guild_id) is None:
+            await interaction.response.send_message("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        preference = await session.get(GuildPriceChangePreference, interaction.guild_id)
+        if preference is None:
+            preference = GuildPriceChangePreference(guild_id=interaction.guild_id)
+            session.add(preference)
+        preference.notify_drops = quedas
+        preference.notify_new_lows = novos_minimos
+        preference.notify_rises = aumentos
+        preference.min_change_percent = float(variacao_minima)
+        await session.commit()
+    await interaction.response.send_message(
+        "**Preferências de variação atualizadas**\n"
+        f"Quedas: **{'Sim' if quedas else 'Não'}** · Novos mínimos: **{'Sim' if novos_minimos else 'Não'}** · "
+        f"Aumentos: **{'Sim' if aumentos else 'Não'}**\n"
+        f"Variação mínima: **{variacao_minima:.1f}%**. "
+        "Essas opções afetam apenas os avisos de variação, não os alertas gerais de promoções.",
+        ephemeral=True,
+    )
+
+
+@configure_price_changes.error
 @configure_channel.error
 @configure_discount.error
 @configure_free_games.error
@@ -300,3 +522,24 @@ async def guild_admin_command_error(interaction: discord.Interaction, error: app
         await interaction.followup.send(message, ephemeral=True)
     else:
         await interaction.response.send_message(message, ephemeral=True)
+
+
+@bot.tree.command(name="configuracao_variacoes", description="Mostra as preferências de variação de preço deste servidor.")
+async def show_price_change_preferences(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        preference = await session.get(GuildPriceChangePreference, interaction.guild_id)
+        games = (await session.execute(select(GuildWatchedGame.app_id).where(
+            GuildWatchedGame.guild_id == interaction.guild_id
+        ))).all()
+    p = preference
+    await interaction.response.send_message(
+        f"**Monitoramento de variações**\nJogos acompanhados: **{len(games)}**\n"
+        f"Quedas: **{'Sim' if (p.notify_drops if p else True) else 'Não'}** · "
+        f"Novos mínimos: **{'Sim' if (p.notify_new_lows if p else True) else 'Não'}** · "
+        f"Aumentos: **{'Sim' if (p.notify_rises if p else False) else 'Não'}**\n"
+        f"Variação mínima: **{(p.min_change_percent if p else 1.0):.1f}%**",
+        ephemeral=True,
+    )

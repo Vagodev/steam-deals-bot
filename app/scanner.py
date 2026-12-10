@@ -1,12 +1,16 @@
 import asyncio
 import logging
-from sqlalchemy import select
+import time
+import discord
+from sqlalchemy import select, desc, text
 from app.config import settings
-from app.db import SessionLocal
-from app.models import GuildConfig, GuildNotification
+from app.db import SessionLocal, engine
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, utcnow
 from app.steam import SteamClient
-from app.repository import save_offer, should_notify, record_notification, offer_key
-from app.discord_bot import bot, build_embed
+from app.repository import save_offer, offer_key
+from app.discord_bot import bot, build_embed, brl
+from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
+from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, enqueue_legacy_promotion, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +35,100 @@ async def _guild_already_notified(session, guild_id: int, item) -> bool:
     ).limit(1))
     return row is not None
 
-async def scan_once():
+async def _check_price_alerts(session, item):
+    """Aciona cada alerta ativo uma única vez quando o preço atinge o alvo."""
+    alerts = (await session.execute(select(PriceAlert).where(
+        PriceAlert.app_id == item["app_id"],
+        PriceAlert.enabled.is_(True),
+        PriceAlert.triggered_at.is_(None),
+        PriceAlert.target_cents >= item["final_cents"],
+    ))).scalars().all()
+    for alert in alerts:
+        alert.triggered_at = utcnow()
+        alert.triggered_price_cents = item["final_cents"]
+    return len(alerts)
+
+
+async def _notify_guild_price_alerts(session, item, channel_cache):
+    """Registra alertas de preço no outbox dentro da transação atual."""
+    alerts = (await session.execute(
+        select(GuildPriceAlert, GuildConfig).join(
+            GuildConfig, GuildConfig.guild_id == GuildPriceAlert.guild_id
+        ).where(
+            GuildPriceAlert.app_id == item["app_id"],
+            GuildPriceAlert.enabled.is_(True),
+            GuildPriceAlert.triggered_at.is_(None),
+            GuildPriceAlert.target_cents >= item["final_cents"],
+            GuildConfig.notifications_enabled.is_(True),
+        )
+    )).all()
+    queued = 0
+    for alert, config in alerts:
+        if await enqueue_guild_price_alert(session, alert, config, item):
+            queued += 1
+    return queued
+
+
+async def _record_watch_price_event(session, item, previous, minimum_before):
+    """Registra mudança para jogos acompanhados no painel ou em servidores."""
+    if previous is None or previous.final_cents == item["final_cents"]:
+        return None
+    dashboard_watch = await session.get(DashboardWatch, item["app_id"])
+    guild_watch_exists = await session.scalar(
+        select(GuildWatchedGame.id).where(GuildWatchedGame.app_id == item["app_id"]).limit(1)
+    )
+    if dashboard_watch is None and guild_watch_exists is None:
+        return None
+    if item["final_cents"] < previous.final_cents:
+        event_type = "new_low" if minimum_before is None or item["final_cents"] < minimum_before else "price_drop"
+    else:
+        event_type = "price_rise"
+    event = WatchPriceEvent(
+        app_id=item["app_id"], event_type=event_type,
+        previous_cents=previous.final_cents, current_cents=item["final_cents"],
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
+async def _notify_guild_price_change(session, item, event, channel_cache=None):
+    """Enfileira variações por servidor na mesma transação do evento."""
+    if event is None:
+        return 0
+    subscriptions = (await session.execute(
+        select(GuildWatchedGame, GuildConfig, GuildPriceChangePreference)
+        .join(GuildConfig, GuildConfig.guild_id == GuildWatchedGame.guild_id)
+        .outerjoin(GuildPriceChangePreference, GuildPriceChangePreference.guild_id == GuildWatchedGame.guild_id)
+        .where(
+            GuildWatchedGame.app_id == item["app_id"],
+            GuildConfig.notifications_enabled.is_(True),
+        )
+    )).all()
+    queued = 0
+    change_percent = (
+        abs(event.current_cents - event.previous_cents) / event.previous_cents * 100
+        if event.previous_cents > 0 else 100.0
+    )
+    for subscription, config, preference in subscriptions:
+        notify_drops = preference.notify_drops if preference else True
+        notify_new_lows = preference.notify_new_lows if preference else True
+        notify_rises = preference.notify_rises if preference else False
+        min_percent = preference.min_change_percent if preference else 1.0
+        if change_percent < min_percent:
+            continue
+        if event.event_type == "new_low" and not notify_new_lows:
+            continue
+        if event.event_type == "price_drop" and not notify_drops:
+            continue
+        if event.event_type == "price_rise" and not notify_rises:
+            continue
+        if await enqueue_guild_price_change(session, config, item, event):
+            queued += 1
+    return queued
+
+
+async def _scan_once_unlocked():
     steam = SteamClient()
     try:
         items = {}
@@ -40,11 +137,13 @@ async def scan_once():
                 items[x["app_id"]] = x
         except Exception:
             log.exception("Falha na vitrine de ofertas")
+            await record_operational_event("steam", "featured_specials_failed", "A vitrine de ofertas da Steam falhou.", "warning")
         try:
             for x in await steam.paginated_specials():
                 items[x["app_id"]] = x
         except Exception:
             log.exception("Falha na busca paginada")
+            await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de ofertas da Steam falhou.", "warning")
 
         sent = 0
         channel_cache = {}
@@ -60,65 +159,105 @@ async def scan_once():
             # Se o canal legado também foi cadastrado por /configurar_canal,
             # a configuração por servidor tem prioridade (inclusive filtros).
             use_legacy_channel = bool(legacy_channel_id and legacy_channel_id not in configured_channel_ids)
-            legacy_channel = None
-            if use_legacy_channel and bot.is_ready():
-                legacy_channel = await _get_channel(legacy_channel_id, channel_cache)
-
             for item in items.values():
+                previous_observation = await session.scalar(
+                    select(PriceObservation).where(PriceObservation.app_id == item["app_id"])
+                    .order_by(desc(PriceObservation.observed_at), desc(PriceObservation.id)).limit(1)
+                )
+                minimum_before = await session.scalar(
+                    select(PriceObservation.final_cents)
+                    .where(PriceObservation.app_id == item["app_id"])
+                    .order_by(PriceObservation.final_cents.asc()).limit(1)
+                )
                 offer, is_low = await save_offer(session, item)
+                price_event = await _record_watch_price_event(
+                    session, item, previous_observation, minimum_before
+                )
+                await _notify_guild_price_change(session, item, price_event)
+                await _check_price_alerts(session, item)
+                await _notify_guild_price_alerts(session, item, channel_cache)
 
-                # Destino legado, preservado para quem ainda usa DISCORD_CHANNEL_ID.
-                if (item["discount_percent"] >= settings.min_discount_percent
-                    and (not item["is_free"] or settings.notify_free_games)
-                    and legacy_channel is not None
-                    and await should_notify(session, item)):
-                    try:
-                        msg = await legacy_channel.send(embed=build_embed(
-                            item, is_low and settings.historical_low_alerts
-                        ))
-                        await record_notification(session, item, str(msg.id))
-                        sent += 1
-                    except Exception:
-                        log.exception("Falha ao publicar AppID %s no canal legado", item["app_id"])
+                # Canal global legado: a intenção é persistida junto ao ciclo,
+                # mesmo se o Discord estiver temporariamente indisponível.
+                if (use_legacy_channel
+                    and item["discount_percent"] >= settings.min_discount_percent
+                    and (not item["is_free"] or settings.notify_free_games)):
+                    await enqueue_legacy_promotion(
+                        session, legacy_channel_id, item,
+                        is_low and settings.historical_low_alerts,
+                    )
 
-                # Um envio e uma chave de deduplicação independentes por servidor.
-                if bot.is_ready():
-                    for cfg in guild_configs:
-                        if item["discount_percent"] < cfg.min_discount_percent:
-                            continue
-                        if item["is_free"] and not cfg.notify_free_games:
-                            continue
-                        if await _guild_already_notified(session, cfg.guild_id, item):
-                            continue
-                        channel = await _get_channel(cfg.channel_id, channel_cache)
-                        if channel is None:
-                            continue
-                        try:
-                            msg = await channel.send(embed=build_embed(
-                                item, is_low and settings.historical_low_alerts
-                            ))
-                            session.add(GuildNotification(
-                                guild_id=cfg.guild_id,
-                                app_id=item["app_id"],
-                                offer_key=offer_key(item),
-                                discord_message_id=str(msg.id),
-                            ))
-                            await session.flush()
-                            sent += 1
-                        except Exception:
-                            log.exception("Falha ao publicar AppID %s no servidor %s", item["app_id"], cfg.guild_id)
+                # Cada servidor recebe uma intenção durável e independente.
+                for cfg in guild_configs:
+                    if item["discount_percent"] < cfg.min_discount_percent:
+                        continue
+                    if item["is_free"] and not cfg.notify_free_games:
+                        continue
+                    await enqueue_guild_promotion(
+                        session, cfg, item,
+                        is_low and settings.historical_low_alerts,
+                    )
                 await session.flush()
             await session.commit()
 
-        log.info("Ciclo: %s ofertas encontradas, %s alertas enviados para canais configurados", len(items), sent)
+        # A intenção de entrega já está persistida. Falhas ficam pendentes
+        # para uma tentativa posterior, sem reverter o ciclo de preços.
+        sent += await deliver_pending_outbox()
+        log.info("Ciclo: %s ofertas encontradas, %s mensagens entregues para canais configurados", len(items), sent)
+        await record_operational_event("scanner", "cycle_completed", f"Ciclo concluído: {len(items)} ofertas encontradas e {sent} mensagens enviadas.")
         return {"found": len(items), "sent": sent}
     finally:
         await steam.close()
 
-async def scanner_loop():
-    while True:
+
+# PostgreSQL session-level advisory lock: serializa o scanner entre processos/replicas.
+# A conexão do lock permanece reservada durante todo o ciclo; o lock é liberado
+# explicitamente no finally e também pelo PostgreSQL se a conexão cair.
+_SCANNER_ADVISORY_LOCK_KEY = 73190420261210
+
+
+async def scan_once():
+    if engine.dialect.name != "postgresql":
+        return await _scan_once_unlocked()
+
+    async with engine.connect() as lock_connection:
+        acquired = await lock_connection.scalar(
+            text("SELECT pg_try_advisory_lock(:lock_key)"),
+            {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+        )
+        await lock_connection.commit()
+        if not acquired:
+            log.info("Ciclo ignorado: outra instância já mantém o bloqueio do scanner.")
+            return {"found": 0, "sent": 0, "skipped": "scanner_lock_held"}
+
         try:
-            await scan_once()
-        except Exception:
-            log.exception("Erro no ciclo de monitoramento")
-        await asyncio.sleep(settings.scan_interval_seconds)
+            return await _scan_once_unlocked()
+        finally:
+            try:
+                await lock_connection.execute(
+                    text("SELECT pg_advisory_unlock(:lock_key)"),
+                    {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+                )
+                await lock_connection.commit()
+            except Exception:
+                # Fechar a conexão também libera o advisory lock no PostgreSQL.
+                log.exception("Não foi possível liberar explicitamente o bloqueio do scanner.")
+
+async def scanner_loop():
+    try:
+        while True:
+            scan_started()
+            await record_operational_event("scanner", "cycle_started", "O scanner iniciou um novo ciclo.")
+            cycle_started = time.monotonic()
+            try:
+                result = await scan_once()
+                scan_completed(result, time.monotonic() - cycle_started)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                scan_failed(exc)
+                await record_operational_event("scanner", "cycle_failed", "O ciclo do scanner terminou com erro.", "error")
+                log.exception("Erro no ciclo de monitoramento")
+            await asyncio.sleep(settings.scan_interval_seconds)
+    finally:
+        scan_stopped()
