@@ -1,4 +1,7 @@
 from datetime import timezone
+from collections import defaultdict
+import time
+import hmac
 from html import escape
 from urllib.parse import quote
 
@@ -17,6 +20,39 @@ router = APIRouter()
 
 def money(cents):
     return f"R$ {int(cents or 0) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+LOGIN_ATTEMPT_LIMIT = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+_login_attempts: dict[str, list[float]] = defaultdict(list)
+
+
+def login_retry_after(client_key: str, now: float | None = None) -> int:
+    """Seconds remaining before another login attempt is accepted."""
+    current = time.monotonic() if now is None else now
+    attempts = [stamp for stamp in _login_attempts.get(client_key, []) if current - stamp < LOGIN_WINDOW_SECONDS]
+    if attempts:
+        _login_attempts[client_key] = attempts
+    else:
+        _login_attempts.pop(client_key, None)
+    if len(attempts) < LOGIN_ATTEMPT_LIMIT:
+        return 0
+    return max(1, int(LOGIN_WINDOW_SECONDS - (current - attempts[0])))
+
+
+def record_login_failure(client_key: str, now: float | None = None) -> None:
+    current = time.monotonic() if now is None else now
+    login_retry_after(client_key, current)
+    _login_attempts[client_key].append(current)
+    # Bound memory if many distinct clients reach the login endpoint.
+    if len(_login_attempts) > 1024:
+        oldest = sorted(_login_attempts, key=lambda key: _login_attempts[key][-1] if _login_attempts[key] else current)
+        for key in oldest[:len(_login_attempts) - 1024]:
+            _login_attempts.pop(key, None)
+
+
+def clear_login_failures(client_key: str) -> None:
+    _login_attempts.pop(client_key, None)
 
 
 def auth(request):
@@ -53,7 +89,7 @@ table{{width:100%;border-collapse:collapse;min-width:720px}}th,td{{padding:12px 
 def header(active="overview"):
     links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers"), ("/health", "♥ Saúde", "health"), ("/operations", "▤ Logs", "operations"), ("/admin-alerts", "⚠ Alertas admin", "admin-alerts")]
     nav = "".join(f'<a class="{"active" if key == active else ""}" href="{url}">{label}</a>' for url, label, key in links)
-    return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<a href="/logout">Sair</a></nav></header>'
+    return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<form method="post" action="/logout" style="display:inline"><button class="btn" type="submit">Sair</button></form></nav></header>'
 
 
 def login_html(message=""):
@@ -69,13 +105,25 @@ async def login_page(request: Request):
 
 @router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    if username == settings.dashboard_username and password == settings.dashboard_password:
+    client_key = request.client.host if request.client else "unknown"
+    retry_after = login_retry_after(client_key)
+    if retry_after:
+        return HTMLResponse(
+            login_html('<p style="color:#ff7272">Muitas tentativas. Aguarde antes de tentar novamente.</p>'),
+            status_code=429, headers={"Retry-After": str(retry_after)},
+        )
+    valid_username = hmac.compare_digest(username, settings.dashboard_username)
+    valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password, settings.dashboard_password)
+    if valid_username and valid_password:
+        clear_login_failures(client_key)
+        request.session.clear()
         request.session["authenticated"] = True
         return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
+    record_login_failure(client_key)
     return HTMLResponse(login_html('<p style="color:#ff7272">Credenciais inválidas.</p>'), status_code=401)
 
 
-@router.get("/logout")
+@router.post("/logout")
 async def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
