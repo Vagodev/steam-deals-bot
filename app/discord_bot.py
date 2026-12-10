@@ -167,10 +167,6 @@ async def _get_guild_config(guild_id: int):
     async with SessionLocal() as session:
         return await session.get(GuildConfig, guild_id)
 
-@bot.event
-async def on_ready():
-    log.info("BOT ONLINE: conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
-
 @bot.tree.command(name="configurar_canal", description="Define onde este servidor receberá promoções automáticas.")
 @app_commands.describe(canal="Canal de texto que receberá as promoções")
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -294,22 +290,6 @@ async def show_alert_config(interaction: discord.Interaction):
         ephemeral=True,
     )
 
-@configure_price_changes.error
-@configure_channel.error
-@configure_discount.error
-@configure_free_games.error
-@pause_alerts.error
-@resume_alerts.error
-async def guild_admin_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.MissingPermissions):
-        message = "Você precisa da permissão **Gerenciar servidor** para alterar essas configurações."
-    else:
-        log.exception("Erro em comando de configuração multi-servidor", exc_info=error)
-        message = "Não foi possível salvar a configuração. Consulte os logs do bot."
-    if interaction.response.is_done():
-        await interaction.followup.send(message, ephemeral=True)
-    else:
-        await interaction.response.send_message(message, ephemeral=True)
 
 
 @bot.tree.command(name="alerta_preco", description="Cria um alerta quando um jogo atingir seu preço-alvo.")
@@ -524,6 +504,23 @@ async def configure_price_changes(
         "Essas opções afetam apenas os avisos de variação, não os alertas gerais de promoções.",
         ephemeral=True,
     )
+
+
+@configure_channel.error
+@configure_discount.error
+@configure_free_games.error
+@pause_alerts.error
+@resume_alerts.error
+async def guild_admin_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "Você precisa da permissão **Gerenciar servidor** para alterar essas configurações."
+    else:
+        log.exception("Erro em comando de configuração multi-servidor", exc_info=error)
+        message = "Não foi possível salvar a configuração. Consulte os logs do bot."
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 @bot.tree.command(name="configuracao_variacoes", description="Mostra as preferências de variação de preço deste servidor.")
