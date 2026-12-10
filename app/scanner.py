@@ -170,7 +170,12 @@ async def _scan_once_unlocked():
             if sources_ok == 2:
                 await session.execute(delete(CurrentPromotion))
 
+            previous_free = {}
             if free_source_ok:
+                previous_rows = (await session.execute(
+                    select(CurrentFreePromotion.app_id, CurrentFreePromotion.kind)
+                )).all()
+                previous_free = {int(app_id): kind for app_id, kind in previous_rows}
                 await session.execute(delete(CurrentFreePromotion))
 
             for item in items.values():
@@ -203,12 +208,17 @@ async def _scan_once_unlocked():
                         game.name = item["name"]
                         game.header_image = item["header_image"]
                         game.store_url = item["store_url"]
+                    observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
-                        original_cents=item.get("original_cents", 0), ends_at=item.get("ends_at"), observed_at=utcnow(),
+                        original_cents=item.get("original_cents", 0), ends_at=item.get("ends_at"), observed_at=observed_at,
                     ))
-                    for config in guild_configs:
-                        await enqueue_guild_free_promotion(session, config, item)
+                    # Notifica somente quando a oferta aparece (ou muda de tipo),
+                    # não em todos os ciclos enquanto continuar ativa.
+                    if previous_free.get(item["app_id"]) != item["kind"]:
+                        item["event_key"] = int(observed_at.timestamp())
+                        for config in guild_configs:
+                            await enqueue_guild_free_promotion(session, config, item)
                     await session.flush()
             await session.commit()
 
