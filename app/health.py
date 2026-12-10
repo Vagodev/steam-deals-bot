@@ -50,6 +50,12 @@ def scan_stopped():
     _scan["running"] = False
 
 
+def scanner_is_stale(now, last_completed_at, last_started_at, process_started_at, stale_after_seconds):
+    """Return true only when a scan has exceeded its deadline or never started."""
+    reference = last_completed_at or last_started_at or process_started_at
+    return (now - reference).total_seconds() > stale_after_seconds
+
+
 def _auth(request):
     return request.session.get("authenticated") is True
 
@@ -110,8 +116,7 @@ async def operational_monitor_loop():
                 first_cycle_started = datetime.fromisoformat(_scan["last_started_at"]) if _scan["last_started_at"] else None
                 # Do not flag a fresh process while the first scan is still pending.
                 # If that first scan itself runs beyond the configured limit, flag it as stalled.
-                scanner_reference = last or first_cycle_started
-                scanner_stale = bool(scanner_reference and (now - scanner_reference).total_seconds() > stale_after)
+                scanner_stale = scanner_is_stale(now, last, first_cycle_started, _started_at, stale_after)
                 await _set_operational_alert(
                     session, "scanner_stale", "scanner", "error",
                     "O scanner não concluiu um ciclo dentro do limite configurado.", scanner_stale
@@ -209,7 +214,7 @@ async def admin_alerts_api(request: Request):
             "consecutive_error_threshold": config.consecutive_error_threshold,
             "discord_grace_seconds": config.discord_grace_seconds,
         },
-        "active_count": sum(1 for row in rows if row.is_active),
+        "active_count": sum(1 for alert, _read_id in rows if alert.is_active),
         "items": [{
             "id": row.id, "source": row.source, "severity": row.severity,
             "message": row.message, "is_active": row.is_active, "is_read": read_id is not None,
@@ -312,7 +317,7 @@ document.querySelector('#save').onclick=async()=>{
  document.querySelector('#save-status').textContent=r.ok?'Limites salvos.':'Não foi possível salvar. Verifique os valores.';
  if(r.ok)load();
 };
-load().catch(()=>document.querySelector('#alerts').innerHTML='<tr><td colspan="6" class="empty">Falha ao carregar alertas.</td></tr>');
+load().catch(()=>document.querySelector('#alerts').innerHTML='<tr><td colspan="7" class="empty">Falha ao carregar alertas.</td></tr>');
 </script>"""
     return HTMLResponse(shell("Alertas administrativos", body))
 
