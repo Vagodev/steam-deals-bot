@@ -151,3 +151,11 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - A chave de deduplicação é única por alerta, impedindo que o mesmo alerta gere várias intenções de entrega.
 - O mecanismo reduz perda de notificações em reinicializações e falhas transitórias, mas não oferece garantia matemática de entrega exatamente uma vez: se o Discord aceitar a mensagem e a conexão cair antes de o banco registrar a confirmação, uma repetição ainda pode ocorrer.
 - A tabela é criada automaticamente pelo `create_all()`; não altera nem remove tabelas existentes.
+
+
+### Outbox para promoções e variações de preço
+- Promoções gerais por servidor e notificações de variação de preço também são enfileiradas no PostgreSQL antes do envio ao Discord.
+- As intenções e seus marcadores de deduplicação são gravados na mesma transação do ciclo. A confirmação de envio atualiza o registro correspondente com o ID da mensagem.
+- As preferências de variação, filtros de promoção, pausa do servidor e canal configurado continuam sendo respeitados. Itens pendentes usam o canal atual do servidor quando forem entregues.
+- A compatibilidade com o canal global legado `DISCORD_CHANNEL_ID` permanece no caminho de envio anterior; a fila cobre as entregas configuradas por servidor.
+- O worker continua com tentativas posteriores para falhas transitórias. Como o Discord não oferece idempotência de envio, uma queda após aceitar a mensagem e antes da confirmação no banco ainda pode ocasionar duplicata.
