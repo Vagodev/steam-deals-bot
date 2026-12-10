@@ -1,4 +1,5 @@
 from sqlalchemy import select, func, desc
+import json
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Game, Offer, PriceObservation, Notification, GuildNotification
 
@@ -8,10 +9,11 @@ def offer_key(item):
 async def save_offer(session: AsyncSession, item):
     game = await session.get(Game, item["app_id"])
     if not game:
-        game = Game(app_id=item["app_id"], name=item["name"], header_image=item["header_image"], store_url=item["store_url"])
+        game = Game(app_id=item["app_id"], name=item["name"], header_image=item["header_image"], store_url=item["store_url"], categories=json.dumps(item.get("categories") or [], ensure_ascii=False))
         session.add(game)
     else:
         game.name, game.header_image, game.store_url = item["name"], item["header_image"], item["store_url"]
+        game.categories = json.dumps(item.get("categories") or [], ensure_ascii=False)
     previous = await session.scalar(select(func.min(PriceObservation.final_cents)).where(PriceObservation.app_id == item["app_id"]))
     is_low = previous is None or item["final_cents"] < previous
     offer = Offer(app_id=item["app_id"], original_cents=item["original_cents"],
