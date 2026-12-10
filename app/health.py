@@ -8,7 +8,7 @@ from sqlalchemy import text, select, desc
 from app.db import SessionLocal
 from app.config import settings
 from app.discord_bot import bot
-from app.models import OperationalEvent, OperationalAlert, OperationalAlertConfig
+from app.models import OperationalEvent, OperationalAlert, OperationalAlertConfig, OperationalAlertRead
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -76,8 +76,13 @@ async def _set_operational_alert(session, key, source, severity, message, active
                                      is_active=True, first_seen_at=now, last_seen_at=now)
             session.add(alert)
         else:
+            was_inactive = not alert.is_active
             alert.source, alert.severity, alert.message = source, severity, message
             alert.is_active, alert.last_seen_at, alert.resolved_at = True, now, None
+            if was_inactive:
+                read_state = await session.scalar(select(OperationalAlertRead).where(OperationalAlertRead.alert_id == alert.id))
+                if read_state is not None:
+                    await session.delete(read_state)
     elif alert is not None and alert.is_active:
         alert.is_active, alert.resolved_at, alert.last_seen_at = False, now, now
 
@@ -102,9 +107,11 @@ async def operational_monitor_loop():
                 now = datetime.now(timezone.utc)
                 last = datetime.fromisoformat(_scan["last_completed_at"]) if _scan["last_completed_at"] else None
                 stale_after = settings.scan_interval_seconds * config.scanner_stale_multiplier
-                scanner_stale = (now - last).total_seconds() > stale_after if last else (
-                    (now - _started_at).total_seconds() > stale_after
-                )
+                first_cycle_started = datetime.fromisoformat(_scan["last_started_at"]) if _scan["last_started_at"] else None
+                # Do not flag a fresh process while the first scan is still pending.
+                # If that first scan itself runs beyond the configured limit, flag it as stalled.
+                scanner_reference = last or first_cycle_started
+                scanner_stale = bool(scanner_reference and (now - scanner_reference).total_seconds() > stale_after)
                 await _set_operational_alert(
                     session, "scanner_stale", "scanner", "error",
                     "O scanner não concluiu um ciclo dentro do limite configurado.", scanner_stale
@@ -192,9 +199,10 @@ async def admin_alerts_api(request: Request):
             session.add(config)
             await session.commit()
         rows = (await session.execute(
-            select(OperationalAlert).order_by(OperationalAlert.is_active.desc(),
-                desc(OperationalAlert.last_seen_at)).limit(100)
-        )).scalars().all()
+            select(OperationalAlert, OperationalAlertRead.id)
+            .outerjoin(OperationalAlertRead, OperationalAlertRead.alert_id == OperationalAlert.id)
+            .order_by(OperationalAlert.is_active.desc(), desc(OperationalAlert.last_seen_at)).limit(100)
+        )).all()
     return {
         "config": {
             "scanner_stale_multiplier": config.scanner_stale_multiplier,
@@ -204,12 +212,42 @@ async def admin_alerts_api(request: Request):
         "active_count": sum(1 for row in rows if row.is_active),
         "items": [{
             "id": row.id, "source": row.source, "severity": row.severity,
-            "message": row.message, "is_active": row.is_active,
+            "message": row.message, "is_active": row.is_active, "is_read": read_id is not None,
             "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
             "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
             "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
-        } for row in rows],
+        } for row, read_id in rows],
     }
+
+
+@router.post("/api/admin-alerts/{alert_id}/read")
+async def mark_admin_alert_read(request: Request, alert_id: int):
+    if not _auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        alert = await session.get(OperationalAlert, alert_id)
+        if alert is None:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        read_state = await session.scalar(select(OperationalAlertRead).where(OperationalAlertRead.alert_id == alert_id))
+        if read_state is None:
+            session.add(OperationalAlertRead(alert_id=alert_id))
+        await session.commit()
+    return {"status": "read", "id": alert_id}
+
+
+@router.post("/api/admin-alerts/read-all")
+async def mark_all_admin_alerts_read(request: Request):
+    if not _auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        rows = (await session.execute(
+            select(OperationalAlert.id).outerjoin(
+                OperationalAlertRead, OperationalAlertRead.alert_id == OperationalAlert.id
+            ).where(OperationalAlertRead.id.is_(None))
+        )).scalars().all()
+        session.add_all(OperationalAlertRead(alert_id=alert_id) for alert_id in rows)
+        await session.commit()
+    return {"status": "read", "count": len(rows)}
 
 
 @router.post("/api/admin-alerts/config")
@@ -251,8 +289,8 @@ async def admin_alerts_page(request: Request):
 <label>Erros consecutivos<input id="errors" type="number" min="1" max="20"></label>
 <label>Tolerância Discord (segundos)<input id="grace" type="number" min="30" max="1800" step="30"></label>
 <button class="btn primary" id="save">Salvar limites</button></div><div class="muted" id="save-status"></div></section>
-<section class="panel" style="margin-top:16px"><div class="section-head"><h2>Ocorrências</h2><button class="btn" id="reload">Atualizar</button></div>
-<div class="table-wrap"><table><thead><tr><th>Estado</th><th>Severidade</th><th>Origem</th><th>Descrição</th><th>Primeira ocorrência</th><th>Última atualização / resolução</th></tr></thead><tbody id="alerts"></tbody></table></div></section>
+<section class="panel" style="margin-top:16px"><div class="section-head"><h2>Ocorrências</h2><div><button class="btn" id="read-all">Marcar todas como lidas</button> <button class="btn" id="reload">Atualizar</button></div></div>
+<div class="table-wrap"><table><thead><tr><th>Estado</th><th>Severidade</th><th>Origem</th><th>Descrição</th><th>Primeira ocorrência</th><th>Última atualização / resolução</th><th>Leitura</th></tr></thead><tbody id="alerts"></tbody></table></div></section>
 <script>
 const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=s=>s?new Date(s).toLocaleString('pt-BR'):'—';
@@ -263,9 +301,11 @@ async function load(){
  document.querySelector('#stale').value=d.config.scanner_stale_multiplier;
  document.querySelector('#errors').value=d.config.consecutive_error_threshold;
  document.querySelector('#grace').value=d.config.discord_grace_seconds;
- document.querySelector('#alerts').innerHTML=d.items.length?d.items.map(x=>'<tr><td>'+ (x.is_active?'ATIVO':'RESOLVIDO')+'</td><td>'+esc(x.severity.toUpperCase())+'</td><td>'+esc(x.source)+'</td><td>'+esc(x.message)+'</td><td>'+date(x.first_seen_at)+'</td><td>'+date(x.resolved_at||x.last_seen_at)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">Nenhum alerta registrado.</td></tr>';
+ document.querySelector('#alerts').innerHTML=d.items.length?d.items.map(x=>'<tr><td>'+ (x.is_active?'ATIVO':'RESOLVIDO')+'</td><td>'+esc(x.severity.toUpperCase())+'</td><td>'+esc(x.source)+'</td><td>'+esc(x.message)+'</td><td>'+date(x.first_seen_at)+'</td><td>'+date(x.resolved_at||x.last_seen_at)+'</td><td>'+(x.is_read?'LIDO':'<button class="btn" data-read="'+x.id+'">Marcar como lido</button>')+'</td></tr>').join(''):'<tr><td colspan="7" class="empty">Nenhum alerta registrado.</td></tr>';
 }
 document.querySelector('#reload').onclick=()=>load().catch(()=>{});
+document.querySelector('#read-all').onclick=async()=>{const r=await fetch('/api/admin-alerts/read-all',{method:'POST'});if(r.ok)load();};
+document.querySelector('#alerts').addEventListener('click',async e=>{const b=e.target.closest('[data-read]');if(!b)return;b.disabled=true;const r=await fetch('/api/admin-alerts/'+b.dataset.read+'/read',{method:'POST'});if(r.ok)load();else b.disabled=false;});
 document.querySelector('#save').onclick=async()=>{
  const payload={scanner_stale_multiplier:Number(document.querySelector('#stale').value),consecutive_error_threshold:Number(document.querySelector('#errors').value),discord_grace_seconds:Number(document.querySelector('#grace').value)};
  const r=await fetch('/api/admin-alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
