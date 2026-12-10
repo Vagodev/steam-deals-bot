@@ -240,3 +240,15 @@ class DiscordOutboxAttempt(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_class: Mapped[str | None] = mapped_column(String(100), nullable=True)
     attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class ChannelPermissionCheck(Base):
+    """Snapshot imutável de uma verificação manual de permissões Discord."""
+    __tablename__ = "channel_permission_checks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    channel_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    channel_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    missing_permissions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
