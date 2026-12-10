@@ -218,3 +218,47 @@ def test_outbox_attempt_metrics_have_separate_persistent_table():
     assert DiscordOutboxAttempt.__tablename__ == "discord_outbox_attempts"
     assert {"outbox_id", "guild_id", "attempt_number", "outcome", "duration_ms", "error_class", "attempted_at"} <= set(DiscordOutboxAttempt.__table__.columns.keys())
     assert "duration_ms" in DiscordOutboxAttempt.__table__.columns
+
+
+
+def test_outbox_diagnostic_detects_missing_permissions():
+    from app.outbox import diagnose_outbox_guild
+    result = diagnose_outbox_guild({"Forbidden": 2}, pending=1)
+    assert result["severity"] == "critical"
+    assert result["label"] == "Permissão insuficiente"
+    assert "Enviar mensagens" in result["recommendation"]
+
+
+def test_outbox_diagnostic_does_not_confuse_rate_limit_with_permissions():
+    from app.outbox import diagnose_outbox_guild
+    result = diagnose_outbox_guild({"HTTPException_429": 3}, pending=2)
+    assert result["severity"] == "info"
+    assert result["label"] == "Rate limit"
+    assert "Não altere permissões" in result["recommendation"]
+
+
+def test_outbox_diagnostic_treats_not_found_as_ambiguous_channel_issue():
+    from app.outbox import diagnose_outbox_guild
+    result = diagnose_outbox_guild({"NotFound": 1}, dead=1)
+    assert result["severity"] == "warning"
+    assert "pode ter sido removido ou estar inacessível" in result["diagnosis"]
+
+
+def test_outbox_diagnostic_flags_repeated_unknown_failures():
+    from app.outbox import diagnose_outbox_guild
+    result = diagnose_outbox_guild({"SomeNetworkError": 3}, pending=1)
+    assert result["label"] == "Falhas recorrentes"
+    assert result["severity"] == "warning"
+
+
+def test_outbox_error_code_preserves_discord_http_status():
+    import discord
+    from app.outbox import outbox_error_code
+    error = discord.HTTPException(type("Response", (), {"status": 429})(), "rate limited")
+    assert outbox_error_code(error) == "HTTPException_429"
+
+
+def test_outbox_channel_resolution_preserves_underlying_error_class():
+    from app.outbox import ChannelResolutionError, outbox_error_code
+    error = ChannelResolutionError("Forbidden")
+    assert outbox_error_code(error) == "Forbidden"
