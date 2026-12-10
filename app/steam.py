@@ -74,6 +74,7 @@ class SteamClient:
         for sort_by in sort_orders:
             sweep_name = sort_by or "Relevance"
             sweep_ok = False
+            sweep_complete = True
             sweep_found = 0
             for page in range(settings.max_scan_pages):
                 params = {
@@ -125,20 +126,22 @@ class SteamClient:
                         break
                     await asyncio.sleep(settings.request_delay_seconds)
                 except (httpx.HTTPError, ValueError, TypeError) as exc:
+                    sweep_complete = False
                     log.warning(
                         "Crawler Steam: ordenação %s interrompida na página %s: %s",
                         sweep_name, page + 1, type(exc).__name__,
                     )
                     break
 
-            if sweep_ok:
+            if sweep_ok and sweep_complete:
                 successful_sweeps += 1
             else:
                 failed_sweeps += 1
-                log.info(
-                    "Crawler Steam: ordenação %s terminou com %s resultados lidos",
-                    sweep_name, sweep_found,
-                )
+            log.info(
+                "Crawler Steam: ordenação %s terminou com %s resultados lidos (%s)",
+                sweep_name, sweep_found,
+                "completa" if sweep_ok and sweep_complete else "parcial/falhou",
+            )
 
         if successful_sweeps == 0:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
