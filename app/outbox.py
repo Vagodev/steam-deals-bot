@@ -127,7 +127,7 @@ async def enqueue_guild_free_promotion(session, config, item):
     """Enfileira uma oferta temporariamente gratuita com deduplicação por servidor."""
     from datetime import timezone
     ends_at = item.get("ends_at")
-    end_key = int(ends_at.timestamp()) if ends_at else "unknown"
+    end_key = item.get("event_key") or (int(ends_at.timestamp()) if ends_at else "unknown")
     offer_key = f"free:{item['kind']}:{end_key}"
     exists = await session.scalar(select(GuildNotification.id).where(
         GuildNotification.guild_id == config.guild_id,
