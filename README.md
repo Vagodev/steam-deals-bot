@@ -142,3 +142,12 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - Consulte os alertas com `/meus_alertas_preco` e remova um deles com `/remover_alerta_preco alerta_id:...`.
 - Quando o preço monitorado atingir o alvo, o bot envia uma mensagem no canal configurado. Se o canal for alterado depois, o alerta usa o novo canal. Alertas respeitam a pausa geral do servidor.
 - Alertas do Discord são independentes dos alertas criados no painel administrativo.
+
+
+### Entrega durável de alertas de preço
+- Alertas de preço-alvo de servidores são registrados na tabela nova `discord_outbox` na mesma transação que marca o alerta como atingido.
+- O scanner entrega os itens pendentes após confirmar a transação. Se o Discord estiver indisponível ou o envio falhar, o item permanece pendente e é tentado novamente em ciclos seguintes.
+- Antes de entregar, o worker respeita o estado atual de pausa do servidor e usa o canal atualmente configurado.
+- A chave de deduplicação é única por alerta, impedindo que o mesmo alerta gere várias intenções de entrega.
+- O mecanismo reduz perda de notificações em reinicializações e falhas transitórias, mas não oferece garantia matemática de entrega exatamente uma vez: se o Discord aceitar a mensagem e a conexão cair antes de o banco registrar a confirmação, uma repetição ainda pode ocorrer.
+- A tabela é criada automaticamente pelo `create_all()`; não altera nem remove tabelas existentes.
