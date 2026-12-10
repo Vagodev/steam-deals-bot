@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 import discord
 from sqlalchemy import select, desc
 from app.config import settings
@@ -8,6 +9,7 @@ from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAle
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed, brl
+from app.health import scan_started, scan_completed, scan_failed, scan_stopped
 
 log = logging.getLogger(__name__)
 
@@ -282,9 +284,18 @@ async def scan_once():
         await steam.close()
 
 async def scanner_loop():
-    while True:
-        try:
-            await scan_once()
-        except Exception:
-            log.exception("Erro no ciclo de monitoramento")
-        await asyncio.sleep(settings.scan_interval_seconds)
+    try:
+        while True:
+            scan_started()
+            cycle_started = time.monotonic()
+            try:
+                result = await scan_once()
+                scan_completed(result, time.monotonic() - cycle_started)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                scan_failed(exc)
+                log.exception("Erro no ciclo de monitoramento")
+            await asyncio.sleep(settings.scan_interval_seconds)
+    finally:
+        scan_stopped()
