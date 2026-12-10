@@ -56,9 +56,6 @@ async def api_insights(request: Request):
     if not auth(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     async with SessionLocal() as session:
-        favorites = await session.scalar(select(func.count(Game.app_id)).where(
-            Game.app_id.in_(select(PriceObservation.app_id).where(PriceObservation.app_id == -1))
-        )) if False else None
         from app.models import DashboardFavorite
         favorites = await session.scalar(select(func.count(DashboardFavorite.app_id))) or 0
         dashboard_active = await session.scalar(select(func.count(PriceAlert.id)).where(
