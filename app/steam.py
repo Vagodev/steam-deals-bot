@@ -1,11 +1,14 @@
 import asyncio
+import logging
 import httpx
 from app.config import settings
 
 BASE = "https://store.steampowered.com"
+log = logging.getLogger(__name__)
 
 class SteamClient:
     def __init__(self):
+        self.last_crawl_complete = True
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={"User-Agent": "SteamDealsBot/1.0 (Discord deals notifier)"},
@@ -66,6 +69,7 @@ class SteamClient:
             "Released_DESC",# lançamentos mais recentes primeiro
         )
         successful_sweeps = 0
+        failed_sweeps = 0
 
         for sort_by in sort_orders:
             sweep_name = sort_by or "Relevance"
@@ -129,6 +133,8 @@ class SteamClient:
 
             if sweep_ok:
                 successful_sweeps += 1
+            else:
+                failed_sweeps += 1
                 log.info(
                     "Crawler Steam: ordenação %s terminou com %s resultados lidos",
                     sweep_name, sweep_found,
@@ -137,6 +143,9 @@ class SteamClient:
         if successful_sweeps == 0:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
+        self.last_crawl_complete = successful_sweeps >= 3
+        if failed_sweeps:
+            log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
         log.info(
             "Crawler Steam: %s ordenações concluídas, %s jogos únicos encontrados",
             successful_sweeps, len(found),
