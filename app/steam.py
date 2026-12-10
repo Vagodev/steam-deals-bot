@@ -74,6 +74,81 @@ class SteamClient:
             await asyncio.sleep(settings.request_delay_seconds)
         return list(found.values())
 
+
+    async def free_promotions(self, max_items=60):
+        """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""
+        import re
+        found = {}
+        for page in range(2):
+            response = await self.client.get(f"{BASE}/search/results/", params={
+                "query": "", "start": page * 100, "count": 100,
+                "specials": 1, "maxprice": "free", "json": 1,
+                "cc": settings.steam_country, "l": settings.steam_language,
+            })
+            response.raise_for_status()
+            payload = response.json()
+            html = payload.get("items_html", "") or ""
+            for raw_id in re.findall(r'data-ds-appid=["\\'](\\d+)', html):
+                found[int(raw_id)] = True
+            if len(found) >= max_items or not html:
+                break
+            total = int(payload.get("total", 0) or 0)
+            if total and (page + 1) * 100 >= total:
+                break
+
+        promotions = []
+        for app_id in list(found)[:max_items]:
+            try:
+                response = await self.client.get(f"{BASE}/api/appdetails", params={
+                    "appids": app_id, "cc": settings.steam_country,
+                    "l": settings.steam_language,
+                })
+                response.raise_for_status()
+                entry = response.json().get(str(app_id), {})
+                if not entry.get("success"):
+                    continue
+                data = entry.get("data", {})
+                groups = data.get("package_groups") or {}
+                subs = groups.get("subs", []) if isinstance(groups, dict) else []
+                options = [
+                    option for package in subs if isinstance(package, dict)
+                    for option in package.get("subs", [package]) if isinstance(option, dict)
+                ]
+                package_text = " ".join(str(option.get("option_text", "")) for option in options).lower()
+                free_weekend = data.get("free_weekend")
+                if isinstance(free_weekend, dict):
+                    free_weekend = free_weekend.get("end_date") or free_weekend.get("text") or True
+                if free_weekend or "free weekend" in package_text:
+                    kind, ends_at = "free_weekend", None
+                    raw_end = data.get("free_weekend", {}).get("end_date") if isinstance(data.get("free_weekend"), dict) else None
+                    if raw_end:
+                        from datetime import datetime, timezone
+                        try:
+                            ends_at = datetime.fromtimestamp(int(raw_end), timezone.utc)
+                        except (TypeError, ValueError, OSError):
+                            pass
+                elif "limited free promotional package" in package_text or any(
+                    bool(option.get("is_free_license")) for option in options
+                ):
+                    kind, ends_at = "free_to_keep", None
+                else:
+                    continue
+
+                price = data.get("price_overview") or {}
+                promotions.append({
+                    "app_id": app_id, "name": data.get("name") or f"Steam App {app_id}",
+                    "original_cents": int(price.get("initial", 0) or 0),
+                    "final_cents": 0, "discount_percent": 100, "is_free": True,
+                    "kind": kind, "ends_at": ends_at,
+                    "header_image": data.get("header_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
+                    "store_url": f"https://store.steampowered.com/app/{app_id}/",
+                })
+            except Exception:
+                # Um app indisponível não invalida os demais resultados.
+                continue
+            await asyncio.sleep(0.15)
+        return promotions
+
     async def search_games(self, query, count=10):
         r = await self.client.get(f"{BASE}/api/storesearch/", params={
             "term": query, "l": settings.steam_language, "cc": settings.steam_country,
