@@ -132,7 +132,18 @@ class SteamClient:
                         found[app_id] = normalized
                         page_items += 1
 
-            if page_items == 0 or len(cards) < settings.page_size:
+            if not cards:
+                # An empty page is a normal end-of-pagination only when the
+                # endpoint actually returned an empty HTML fragment.
+                complete = not html.strip()
+                break
+            if page_items == 0:
+                # Non-empty markup with no parseable discounted cards is a
+                # schema drift, not proof that pagination has finished.
+                complete = False
+                log.warning("Hub /specials retornou cards, mas nenhum desconto pôde ser interpretado")
+                break
+            if len(cards) < settings.page_size:
                 complete = True
                 break
             await asyncio.sleep(settings.request_delay_seconds)
