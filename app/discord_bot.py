@@ -300,3 +300,85 @@ async def guild_admin_command_error(interaction: discord.Interaction, error: app
         await interaction.followup.send(message, ephemeral=True)
     else:
         await interaction.response.send_message(message, ephemeral=True)
+
+
+@bot.tree.command(name="alerta_preco", description="Cria um alerta quando um jogo atingir seu preço-alvo.")
+@app_commands.describe(appid="AppID do jogo (precisa estar catalogado)", preco="Preço-alvo em reais")
+async def create_guild_price_alert(
+    interaction: discord.Interaction,
+    appid: int,
+    preco: app_commands.Range[float, 0.01, 1000000.0],
+):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    target_cents = int(round(preco * 100))
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message(
+                "Configure primeiro o canal de notificações com `/configurar_canal`.", ephemeral=True
+            )
+            return
+        game = await session.get(Game, appid)
+        if game is None:
+            await interaction.response.send_message(
+                "Jogo ainda não catalogado. Aguarde aparecer no painel de ofertas e tente novamente.", ephemeral=True
+            )
+            return
+        alert = GuildPriceAlert(guild_id=interaction.guild_id, app_id=appid, target_cents=target_cents)
+        session.add(alert)
+        await session.commit()
+        alert_id = alert.id
+        game_name = game.name
+        channel_id = config.channel_id
+    channel = bot.get_channel(channel_id)
+    channel_text = channel.mention if channel else f"canal `{channel_id}`"
+    await interaction.response.send_message(
+        f"Alerta criado para **{game_name}** (AppID `{appid}`).\n"
+        f"Quando o preço chegar a **{brl(target_cents)}** ou menos, avisarei em {channel_text}. "
+        f"ID do alerta: `{alert_id}`.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="meus_alertas_preco", description="Lista os alertas de preço deste servidor.")
+async def list_guild_price_alerts(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        rows = await session.execute(
+            select(GuildPriceAlert, Game).join(Game, Game.app_id == GuildPriceAlert.app_id)
+            .where(GuildPriceAlert.guild_id == interaction.guild_id)
+            .order_by(desc(GuildPriceAlert.created_at), desc(GuildPriceAlert.id)).limit(20)
+        )
+        data = rows.all()
+    if not data:
+        await interaction.response.send_message("Este servidor ainda não tem alertas de preço.", ephemeral=True)
+        return
+    lines = []
+    for alert, game in data:
+        state = f"ATINGIDO por {brl(alert.triggered_price_cents)}" if alert.triggered_at else "monitorando"
+        lines.append(f"`{alert.id}` · **{game.name}** — alvo {brl(alert.target_cents)} · {state}")
+    await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+
+@bot.tree.command(name="remover_alerta_preco", description="Remove um alerta de preço deste servidor.")
+@app_commands.describe(alerta_id="ID exibido em /meus_alertas_preco")
+async def remove_guild_price_alert(interaction: discord.Interaction, alerta_id: int):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        alert = await session.scalar(select(GuildPriceAlert).where(
+            GuildPriceAlert.id == alerta_id,
+            GuildPriceAlert.guild_id == interaction.guild_id,
+        ))
+        if alert is not None:
+            await session.delete(alert)
+            await session.commit()
+    await interaction.response.send_message(
+        "Alerta removido." if alert else "Não encontrei esse alerta neste servidor.",
+        ephemeral=True,
+    )
