@@ -167,3 +167,12 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - O destino legado é identificado internamente por `guild_id=0`; ele não depende de uma configuração `guild_configs`, pois é um canal configurado por variável de ambiente.
 - O envio legado não exige que o bot esteja conectado no momento da coleta: a mensagem permanece pendente até uma tentativa posterior.
 - A entrega continua sujeita à limitação de idempotência do Discord descrita acima.
+
+
+### Retentativas e mensagens problemáticas da Outbox
+- Acesse `/outbox` no painel para consultar pendências, envios concluídos e mensagens isoladas após falhas.
+- Falhas transitórias recebem backoff exponencial com jitter: começa em aproximadamente 1 minuto e cresce até o teto de 6 horas. Itens aguardando o próximo horário não são tentados em todo ciclo do scanner.
+- Erros permanentes de permissão/destino ou payload inválido vão diretamente para `dead`; falhas transitórias são isoladas após 8 tentativas.
+- A página mostra tentativas, classe da última falha e horário previsto da próxima tentativa, sem exibir payloads nem exceções completas.
+- Um administrador pode reprocessar manualmente uma mensagem problemática. Isso reinicia o contador e a agenda, preservando a chave de deduplicação original.
+- O estado de agendamento fica em uma tabela nova `discord_outbox_state`; a tabela existente `discord_outbox` não recebe novas colunas. A tabela é criada automaticamente pelo `create_all()`.
