@@ -3,7 +3,7 @@ import asyncio
 from sqlalchemy import UniqueConstraint
 
 from app.models import DiscordOutbox
-from app.outbox import build_guild_price_alert_payload, enqueue_guild_price_alert
+from app.outbox import (build_guild_price_alert_payload, build_guild_promotion_payload,\n                        build_guild_price_change_payload, enqueue_guild_price_alert,\n                        enqueue_guild_promotion, enqueue_guild_price_change)
 
 
 class FakeSession:
@@ -91,3 +91,56 @@ def test_enqueue_does_not_duplicate_existing_delivery_key():
     assert queued is False
     assert session.added == []
     assert alert.triggered_at is None
+
+
+
+def test_promotion_payload_preserves_discount_and_image():
+    item = {
+        "name": "Example Game", "store_url": "https://store.steampowered.com/app/123/",
+        "final_cents": 499, "original_cents": 999, "discount_percent": 50,
+        "header_image": "https://cdn.example/image.jpg",
+    }
+    payload = build_guild_promotion_payload(item, historical_low=True)
+    assert payload["kind"] == "promotion"
+    assert "50% OFF" in payload["description"]
+    assert payload["image"] == item["header_image"]
+    assert any(field["name"] == "🏆 Histórico" for field in payload["fields"])
+
+
+def test_price_change_payload_contains_delta_and_event_kind():
+    event = type("Event", (), {
+        "event_type": "price_drop", "previous_cents": 1000, "current_cents": 800,
+    })()
+    item = {"name": "Example Game", "store_url": "https://store.steampowered.com/app/123/", "header_image": None}
+    payload = build_guild_price_change_payload(item, event)
+    assert payload["kind"] == "price_change"
+    assert "Queda de preço" in payload["title"]
+    assert any(field["name"] == "Variação" and "20.0%" in field["value"] for field in payload["fields"])
+
+
+def test_enqueue_promotion_creates_durable_marker_and_outbox():
+    session = FakeSession()
+    config = type("Config", (), {"guild_id": 77, "channel_id": 88, "min_discount_percent": 0, "notify_free_games": True})()
+    item = {
+        "name": "Example Game", "app_id": 123, "store_url": "https://store.steampowered.com/app/123/",
+        "final_cents": 499, "original_cents": 999, "discount_percent": 50, "header_image": None,
+    }
+    queued = asyncio.run(enqueue_guild_promotion(session, config, item, True))
+    assert queued is True
+    assert len(session.added) == 2
+    assert session.added[0].discord_message_id is None
+    assert session.added[1].dedupe_key.startswith("guild-promotion:77:123:")
+
+
+def test_enqueue_price_change_creates_durable_marker_and_outbox():
+    session = FakeSession()
+    config = type("Config", (), {"guild_id": 77, "channel_id": 88})()
+    event = type("Event", (), {
+        "id": 55, "event_type": "new_low", "previous_cents": 1000, "current_cents": 800,
+    })()
+    item = {"name": "Example Game", "store_url": "https://store.steampowered.com/app/123/", "header_image": None}
+    queued = asyncio.run(enqueue_guild_price_change(session, config, item, event))
+    assert queued is True
+    assert len(session.added) == 2
+    assert session.added[0].event_id == 55
+    assert session.added[1].dedupe_key == "guild-price-change:77:55"
