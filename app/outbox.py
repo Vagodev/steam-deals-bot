@@ -347,6 +347,7 @@ async def deliver_pending_outbox(limit=100):
             .outerjoin(DiscordOutboxState, DiscordOutboxState.outbox_id == DiscordOutbox.id)
             .where(
                 DiscordOutbox.status == "pending",
+                DiscordOutbox.payload.like('%"notification_type": "guild_promotion"%'),
                 or_(
                     DiscordOutboxState.outbox_id.is_(None),
                     DiscordOutboxState.next_attempt_at.is_(None),
