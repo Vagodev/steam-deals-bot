@@ -10,6 +10,7 @@ from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed, brl
 from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
+from app.outbox import enqueue_guild_price_alert, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ async def _check_price_alerts(session, item):
 
 
 async def _notify_guild_price_alerts(session, item, channel_cache):
-    """Notifica o servidor no canal atualmente configurado e só então aciona o alerta."""
+    """Registra alertas de preço no outbox dentro da transação atual."""
     alerts = (await session.execute(
         select(GuildPriceAlert, GuildConfig).join(
             GuildConfig, GuildConfig.guild_id == GuildPriceAlert.guild_id
@@ -61,32 +62,11 @@ async def _notify_guild_price_alerts(session, item, channel_cache):
             GuildConfig.notifications_enabled.is_(True),
         )
     )).all()
-    notified = 0
+    queued = 0
     for alert, config in alerts:
-        if not bot.is_ready():
-            continue
-        channel = await _get_channel(config.channel_id, channel_cache)
-        if channel is None:
-            continue
-        try:
-            embed = discord.Embed(
-                title=f"🎯 Preço-alvo atingido: {item['name']}"[:256],
-                url=item["store_url"],
-                description=f"O preço chegou a **{brl(item['final_cents'])}**, abaixo do seu alvo de **{brl(alert.target_cents)}**.",
-                color=0x57F287,
-            )
-            embed.add_field(name="Preço atual", value=brl(item["final_cents"]), inline=True)
-            embed.add_field(name="Preço-alvo", value=brl(alert.target_cents), inline=True)
-            embed.set_footer(text="Steam Deals Bot • Alerta personalizado")
-            if item.get("header_image"):
-                embed.set_thumbnail(url=item["header_image"])
-            await channel.send(embed=embed)
-            alert.triggered_at = utcnow()
-            alert.triggered_price_cents = item["final_cents"]
-            notified += 1
-        except Exception:
-            log.exception("Falha ao enviar alerta de preço %s para servidor %s", alert.id, alert.guild_id)
-    return notified
+        if await enqueue_guild_price_alert(session, alert, config, item):
+            queued += 1
+    return queued
 
 
 async def _record_watch_price_event(session, item, previous, minimum_before):
@@ -280,7 +260,10 @@ async def _scan_once_unlocked():
                 await session.flush()
             await session.commit()
 
-        log.info("Ciclo: %s ofertas encontradas, %s alertas enviados para canais configurados", len(items), sent)
+        # A intenção de entrega já está persistida. Falhas ficam pendentes
+        # para uma tentativa posterior, sem reverter o ciclo de preços.
+        sent += await deliver_pending_outbox()
+        log.info("Ciclo: %s ofertas encontradas, %s mensagens entregues para canais configurados", len(items), sent)
         await record_operational_event("scanner", "cycle_completed", f"Ciclo concluído: {len(items)} ofertas encontradas e {sent} mensagens enviadas.")
         return {"found": len(items), "sent": sent}
     finally:
