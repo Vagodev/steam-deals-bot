@@ -184,3 +184,11 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - Cada tentativa concluída gera um registro em `discord_outbox_attempts`; resultados não são inferidos apenas pelo estado atual da fila.
 - Tentativas interrompidas abruptamente antes de registrar o resultado não entram nas métricas de sucesso/falha. O agendamento e os estados pendentes continuam sendo controlados pela Outbox.
 - Métricas começam a ser acumuladas após a implantação desta versão; não há reconstrução retroativa confiável das tentativas anteriores.
+
+
+### Diagnóstico de falhas de entrega Discord
+- A página /outbox apresenta um diagnóstico por servidor com base nas falhas persistidas nos últimos 30 dias e no volume atual de mensagens pendentes/problemáticas.
+- O painel diferencia recusas de permissão (403/Forbidden), destinos não encontrados/inacessíveis, erros HTTP, rate limit (429), payload inválido e falhas recorrentes sem causa específica.
+- O diagnóstico inclui evidências, canal(is) relacionados e recomendações operacionais. O painel não altera permissões, configurações dos servidores nem reprocessa mensagens automaticamente.
+- A classe NotFound não prova que o canal foi excluído: também pode indicar que o destino está inacessível ao bot. As evidências históricas não substituem uma verificação ao vivo das permissões.
+- A API autenticada GET /api/outbox/diagnostics fornece os diagnósticos agregados. As evidências começam a ser acumuladas após a implantação do registro de tentativas; a janela exibida é de 30 dias.
