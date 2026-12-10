@@ -3,7 +3,7 @@ import asyncio
 from sqlalchemy import UniqueConstraint
 
 from app.models import DiscordOutbox
-from app.outbox import (build_guild_price_alert_payload, build_guild_promotion_payload,\n                        build_guild_price_change_payload, enqueue_guild_price_alert,\n                        enqueue_guild_promotion, enqueue_guild_price_change)
+from app.outbox import (\n    build_guild_price_alert_payload, build_guild_promotion_payload,\n    build_guild_price_change_payload, enqueue_guild_price_alert,\n    enqueue_guild_promotion, enqueue_guild_price_change,\n)
 
 
 class FakeSession:
