@@ -80,7 +80,7 @@ class SteamClient:
         failed_details = 0
 
         for anchor in anchors:
-            match = re.search(r"/app/(\\d+)", anchor.get("href", ""))
+            match = re.search(r"/app/(\d+)", anchor.get("href", ""))
             if not match:
                 continue
             app_id = int(match.group(1))
@@ -180,7 +180,7 @@ class SteamClient:
                         raw_id = item.get("id") or item.get("appid")
                         if not raw_id:
                             logo = str(item.get("logo") or "")
-                            match = re.search(r"/apps/(\\d+)/", logo)
+                            match = re.search(r"/apps/(\d+)/", logo)
                             raw_id = match.group(1) if match else None
                         try:
                             app_id = int(raw_id) if raw_id else None
