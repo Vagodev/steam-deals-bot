@@ -206,10 +206,6 @@ async def _scan_once_unlocked():
                         is_low and settings.historical_low_alerts,
                     )
                 await session.flush()
-                            sent += 1
-                        except Exception:
-                            log.exception("Falha ao publicar AppID %s no servidor %s", item["app_id"], cfg.guild_id)
-                await session.flush()
             await session.commit()
 
         # A intenção de entrega já está persistida. Falhas ficam pendentes
