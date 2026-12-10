@@ -8,7 +8,7 @@ from app.db import init_db
 from app.dashboard import router as dashboard_router
 from app.calendar import router as calendar_router
 from app.game_history import router as game_history_router
-from app.favorites import router as favorites_router
+from app.favorites import router as favorites_router\nfrom app.price_alerts import router as price_alerts_router
 from app.discord_bot import bot
 from app.scanner import scanner_loop
 
@@ -40,4 +40,4 @@ app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_s
 app.include_router(dashboard_router)
 app.include_router(calendar_router)
 app.include_router(game_history_router)
-app.include_router(favorites_router)
+app.include_router(favorites_router)\napp.include_router(price_alerts_router)
