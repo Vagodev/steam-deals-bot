@@ -18,5 +18,9 @@ async def init_db():
     from app import models
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        if engine.dialect.name == "postgresql":
-            await conn.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '[]'"))
+        def ensure_game_categories(sync_conn):
+            from sqlalchemy import inspect
+            columns = {column["name"] for column in inspect(sync_conn).get_columns("games")}
+            if "categories" not in columns:
+                sync_conn.execute(text("ALTER TABLE games ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'"))
+        await conn.run_sync(ensure_game_categories)
