@@ -68,6 +68,20 @@ async def main():
             items = search_payload.get("items") or []
             diagnostics.append(f"search items={len(items)} sample={items[:3]}")
             diagnostics.append(f"search keys={sorted(search_payload.keys())}")
+        settings.steam_country = "BR"
+        settings.steam_language = "brazilian"
+        settings.request_delay_seconds = 0.05
+        steam_client = SteamClient()
+        try:
+            deals, complete = await steam_client.specials_page_batches()
+            diagnostics.append(f"crawler parsed {len(deals)} Brazilian offers; complete={complete}")
+            diagnostics.append(f"sample deals={[(x['app_id'], x['name'], x['final_cents'], x['original_cents'], x['discount_percent']) for x in deals[:5]]}")
+            if not deals:
+                raise SystemExit("Live crawler parsed no BRL specials from Steam")
+            if any(x.get("final_cents") is None or x.get("original_cents", 0) <= x.get("final_cents", 0) for x in deals):
+                raise SystemExit("Live crawler returned an invalid discounted price")
+        finally:
+            await steam_client.close()
         print("\n".join(diagnostics))
     except BaseException as exc:
         diagnostics.append(f"Failure: {type(exc).__name__}: {exc}")
