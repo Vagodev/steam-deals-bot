@@ -37,9 +37,18 @@ def login_retry_after(client_key: str, now: float | None = None) -> int:
     return max(1, int(LOGIN_WINDOW_SECONDS - (current - attempts[0])))
 
 
-def record_login_failure(client_key: str) -> None:
-    login_retry_after(client_key)
-    _login_attempts[client_key].append(time.monotonic())
+def record_login_failure(client_key: str, now: float | None = None) -> None:
+    current = time.monotonic() if now is None else now
+    login_retry_after(client_key, current)
+    _login_attempts[client_key].append(current)
+    if len(_login_attempts) > 1024:
+        oldest = sorted(_login_attempts, key=lambda key: _login_attempts[key][-1] if _login_attempts[key] else current)
+        for key in oldest[:len(_login_attempts) - 1024]:
+            _login_attempts.pop(key, None)
+
+
+def clear_login_failures(client_key: str) -> None:
+    _login_attempts.pop(client_key, None)
 
 
 def shell(title: str, body: str) -> str:
@@ -156,7 +165,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount",
         if q.strip():
             term = f"%{q.strip()[:100]}%"
             query = query.where(Game.name.ilike(term))
-        total = await session.scalar(select(func.count(CurrentPromotion.app_id))) or 0
+        total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
         if sort == "price":
             order = CurrentPromotion.final_cents.asc()
         elif sort == "recent":
