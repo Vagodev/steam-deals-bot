@@ -10,7 +10,7 @@ from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed, brl
 from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
-from app.outbox import enqueue_guild_price_alert, deliver_pending_outbox
+from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
 
@@ -92,9 +92,9 @@ async def _record_watch_price_event(session, item, previous, minimum_before):
     return event
 
 
-async def _notify_guild_price_change(session, item, event, channel_cache):
-    """Envia cada variação apenas aos servidores que acompanham o jogo."""
-    if event is None or not bot.is_ready():
+async def _notify_guild_price_change(session, item, event, channel_cache=None):
+    """Enfileira variações por servidor na mesma transação do evento."""
+    if event is None:
         return 0
     subscriptions = (await session.execute(
         select(GuildWatchedGame, GuildConfig, GuildPriceChangePreference)
@@ -105,7 +105,7 @@ async def _notify_guild_price_change(session, item, event, channel_cache):
             GuildConfig.notifications_enabled.is_(True),
         )
     )).all()
-    sent = 0
+    queued = 0
     change_percent = (
         abs(event.current_cents - event.previous_cents) / event.previous_cents * 100
         if event.previous_cents > 0 else 100.0
@@ -123,46 +123,10 @@ async def _notify_guild_price_change(session, item, event, channel_cache):
             continue
         if event.event_type == "price_rise" and not notify_rises:
             continue
-        already_sent = await session.scalar(select(GuildPriceChangeNotification.id).where(
-            GuildPriceChangeNotification.guild_id == subscription.guild_id,
-            GuildPriceChangeNotification.event_id == event.id,
-        ).limit(1))
-        if already_sent:
-            continue
-        channel = await _get_channel(config.channel_id, channel_cache)
-        if channel is None:
-            continue
-        direction = event.current_cents - event.previous_cents
-        if event.event_type == "new_low":
-            title, color = f"🏆 Novo menor preço observado: {item['name']}", 0xF1C40F
-            description = "O jogo atingiu um novo menor preço observado pelo Steam Deals Bot."
-        elif event.event_type == "price_drop":
-            title, color = f"📉 Queda de preço: {item['name']}", 0x57F287
-            description = "O preço observado diminuiu."
-        else:
-            title, color = f"📈 Aumento de preço: {item['name']}", 0xED4245
-            description = "O preço observado aumentou."
-        embed = discord.Embed(
-            title=title[:256], url=item["store_url"], description=description,
-            color=color,
-        )
-        embed.add_field(name="Preço anterior", value=brl(event.previous_cents), inline=True)
-        embed.add_field(name="Preço atual", value=brl(event.current_cents), inline=True)
-        embed.add_field(name="Variação", value=f"{'+' if direction > 0 else '−'}{change_percent:.1f}%", inline=True)
-        embed.set_footer(text="Steam Deals Bot • Variação observada entre verificações")
-        if item.get("header_image"):
-            embed.set_thumbnail(url=item["header_image"])
-        try:
-            message = await channel.send(embed=embed)
-            session.add(GuildPriceChangeNotification(
-                guild_id=subscription.guild_id, event_id=event.id,
-                discord_message_id=str(message.id),
-            ))
-            await session.flush()
-            sent += 1
-        except Exception:
-            log.exception("Falha ao enviar variação de preço AppID %s para servidor %s", item["app_id"], subscription.guild_id)
-    return sent
+        if await enqueue_guild_price_change(session, config, item, event):
+            queued += 1
+    return queued
+
 
 async def _scan_once_unlocked():
     steam = SteamClient()
@@ -213,7 +177,7 @@ async def _scan_once_unlocked():
                 price_event = await _record_watch_price_event(
                     session, item, previous_observation, minimum_before
                 )
-                sent += await _notify_guild_price_change(session, item, price_event, channel_cache)
+                await _notify_guild_price_change(session, item, price_event)
                 await _check_price_alerts(session, item)
                 await _notify_guild_price_alerts(session, item, channel_cache)
 
@@ -231,29 +195,17 @@ async def _scan_once_unlocked():
                     except Exception:
                         log.exception("Falha ao publicar AppID %s no canal legado", item["app_id"])
 
-                # Um envio e uma chave de deduplicação independentes por servidor.
-                if bot.is_ready():
-                    for cfg in guild_configs:
-                        if item["discount_percent"] < cfg.min_discount_percent:
-                            continue
-                        if item["is_free"] and not cfg.notify_free_games:
-                            continue
-                        if await _guild_already_notified(session, cfg.guild_id, item):
-                            continue
-                        channel = await _get_channel(cfg.channel_id, channel_cache)
-                        if channel is None:
-                            continue
-                        try:
-                            msg = await channel.send(embed=build_embed(
-                                item, is_low and settings.historical_low_alerts
-                            ))
-                            session.add(GuildNotification(
-                                guild_id=cfg.guild_id,
-                                app_id=item["app_id"],
-                                offer_key=offer_key(item),
-                                discord_message_id=str(msg.id),
-                            ))
-                            await session.flush()
+                # Cada servidor recebe uma intenção durável e independente.
+                for cfg in guild_configs:
+                    if item["discount_percent"] < cfg.min_discount_percent:
+                        continue
+                    if item["is_free"] and not cfg.notify_free_games:
+                        continue
+                    await enqueue_guild_promotion(
+                        session, cfg, item,
+                        is_low and settings.historical_low_alerts,
+                    )
+                await session.flush()
                             sent += 1
                         except Exception:
                             log.exception("Falha ao publicar AppID %s no servidor %s", item["app_id"], cfg.guild_id)
