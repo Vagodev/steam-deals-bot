@@ -150,3 +150,153 @@ async def status(interaction: discord.Interaction):
     await interaction.response.send_message(
         f"🟢 Bot ativo\\nJogos: **{data['games']}** · Ofertas: **{data['offers']}** · Alertas: **{data['notifications']}**",
         ephemeral=True)
+
+# Configuração multi-servidor: cada servidor escolhe seu canal e seus filtros.
+from app.models import GuildConfig
+
+async def _get_guild_config(guild_id: int):
+    async with SessionLocal() as session:
+        return await session.get(GuildConfig, guild_id)
+
+@bot.event
+async def on_ready():
+    log.info("BOT ONLINE: conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
+
+@bot.tree.command(name="configurar_canal", description="Define onde este servidor receberá promoções automáticas.")
+@app_commands.describe(canal="Canal de texto que receberá as promoções")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def configure_channel(interaction: discord.Interaction, canal: discord.TextChannel):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Este comando só pode ser usado dentro de um servidor.", ephemeral=True)
+        return
+    me = interaction.guild.me if interaction.guild else None
+    perms = canal.permissions_for(me) if me else None
+    if not perms or not perms.view_channel or not perms.send_messages or not perms.embed_links:
+        await interaction.response.send_message(
+            "Não tenho permissão para visualizar esse canal, enviar mensagens e incorporar links. Ajuste as permissões e tente novamente.",
+            ephemeral=True,
+        )
+        return
+
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            config = GuildConfig(
+                guild_id=interaction.guild_id,
+                channel_id=canal.id,
+                min_discount_percent=settings.min_discount_percent,
+                notify_free_games=settings.notify_free_games,
+                notifications_enabled=True,
+            )
+            session.add(config)
+        else:
+            config.channel_id = canal.id
+            config.notifications_enabled = True
+        await session.commit()
+
+    await interaction.response.send_message(
+        f"Pronto! As promoções automáticas deste servidor serão publicadas em {canal.mention}. "
+        f"A próxima verificação ocorrerá no ciclo do scanner (normalmente a cada {settings.scan_interval_seconds // 60} minutos).",
+        ephemeral=True,
+    )
+
+@bot.tree.command(name="configurar_desconto", description="Define o desconto mínimo para alertas deste servidor.")
+@app_commands.describe(percentual="Mínimo de 0 a 100 por cento")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def configure_discount(interaction: discord.Interaction, percentual: app_commands.Range[int, 0, 100]):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        config.min_discount_percent = percentual
+        await session.commit()
+    await interaction.response.send_message(f"Desconto mínimo atualizado para **{percentual}%** neste servidor.", ephemeral=True)
+
+@bot.tree.command(name="configurar_gratuitos", description="Ativa ou desativa alertas de jogos gratuitos neste servidor.")
+@app_commands.describe(ativado="Se deve avisar quando jogos ficarem gratuitos")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def configure_free_games(interaction: discord.Interaction, ativado: bool):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        config.notify_free_games = ativado
+        await session.commit()
+    await interaction.response.send_message(
+        "Alertas de jogos gratuitos **ativados**." if ativado else "Alertas de jogos gratuitos **desativados**.",
+        ephemeral=True,
+    )
+
+@bot.tree.command(name="pausar_alertas", description="Pausa as notificações automáticas deste servidor.")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def pause_alerts(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        config.notifications_enabled = False
+        await session.commit()
+    await interaction.response.send_message("Alertas automáticos pausados neste servidor.", ephemeral=True)
+
+@bot.tree.command(name="retomar_alertas", description="Retoma as notificações automáticas deste servidor.")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def resume_alerts(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+        if config is None:
+            await interaction.response.send_message("Configure primeiro o canal com `/configurar_canal`.", ephemeral=True)
+            return
+        config.notifications_enabled = True
+        await session.commit()
+    await interaction.response.send_message("Alertas automáticos retomados neste servidor.", ephemeral=True)
+
+@bot.tree.command(name="configuracao_alertas", description="Mostra as configurações de promoções deste servidor.")
+async def show_alert_config(interaction: discord.Interaction):
+    if interaction.guild_id is None:
+        await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+        return
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, interaction.guild_id)
+    if config is None:
+        await interaction.response.send_message("Este servidor ainda não configurou alertas. Use `/configurar_canal`.", ephemeral=True)
+        return
+    channel = bot.get_channel(config.channel_id)
+    channel_text = channel.mention if channel else f"`{config.channel_id}` (canal não encontrado no cache)"
+    await interaction.response.send_message(
+        f"**Configuração de alertas**\nCanal: {channel_text}\n"
+        f"Desconto mínimo: **{config.min_discount_percent}%**\n"
+        f"Jogos gratuitos: **{'Sim' if config.notify_free_games else 'Não'}**\n"
+        f"Alertas: **{'Ativos' if config.notifications_enabled else 'Pausados'}**",
+        ephemeral=True,
+    )
+
+@configure_channel.error
+@configure_discount.error
+@configure_free_games.error
+@pause_alerts.error
+@resume_alerts.error
+async def guild_admin_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "Você precisa da permissão **Gerenciar servidor** para alterar essas configurações."
+    else:
+        log.exception("Erro em comando de configuração multi-servidor", exc_info=error)
+        message = "Não foi possível salvar a configuração. Consulte os logs do bot."
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)

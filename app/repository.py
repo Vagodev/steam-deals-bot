@@ -1,6 +1,6 @@
 from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models import Game, Offer, PriceObservation, Notification
+from app.models import Game, Offer, PriceObservation, Notification, GuildNotification
 
 def offer_key(item):
     return f'{item["app_id"]}:{item["final_cents"]}:{item["discount_percent"]}'
@@ -39,5 +39,5 @@ async def stats(session):
     return {
         "games": await session.scalar(select(func.count(Game.app_id))) or 0,
         "offers": await session.scalar(select(func.count(Offer.id))) or 0,
-        "notifications": await session.scalar(select(func.count(Notification.id))) or 0,
+        "notifications": (await session.scalar(select(func.count(Notification.id))) or 0) + (await session.scalar(select(func.count(GuildNotification.id))) or 0),
     }

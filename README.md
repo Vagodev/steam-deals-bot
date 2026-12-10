@@ -44,3 +44,16 @@ Crie uma aplicação no Discord Developer Portal, adicione um Bot e copie o toke
 - Menor preço histórico significa menor preço observado pelo bot.
 - Respeite os limites e a disponibilidade da Steam; evite aumentar agressivamente a frequência.
 - Nunca publique `.env`, token Discord ou segredo de sessão.
+
+## Configuração multi-servidor do Discord
+
+O mesmo bot pode atender vários servidores Discord usando a mesma instalação Railway e o mesmo banco PostgreSQL. Cada servidor mantém seu próprio canal e seus próprios filtros.
+
+1. Convide o bot para cada servidor com os escopos `bot` e `applications.commands`.
+2. No servidor, um administrador com a permissão **Gerenciar servidor** executa `/configurar_canal` e escolhe o canal de promoções.
+3. Opcionalmente, configure `/configurar_desconto` (0 a 100) e `/configurar_gratuitos`.
+4. Consulte `/configuracao_alertas`, pause com `/pausar_alertas` ou retome com `/retomar_alertas`.
+
+Os alertas são deduplicados por servidor: uma oferta enviada em um servidor não impede que seja enviada aos demais. O scanner continua usando `SCAN_INTERVAL_SECONDS` para definir a frequência de consulta à Steam. O canal antigo definido em `DISCORD_CHANNEL_ID` continua funcionando para compatibilidade; se um servidor configurar exatamente esse mesmo canal, ele não receberá mensagens duplicadas.
+
+As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente na inicialização. Não é necessário apagar ou recriar o banco existente.

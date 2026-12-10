@@ -50,3 +50,24 @@ class TrackedGame(Base):
     app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (UniqueConstraint("user_id", "app_id", name="uq_user_tracked_game"),)
+
+class GuildConfig(Base):
+    """Configuração independente de alertas para cada servidor Discord."""
+    __tablename__ = "guild_configs"
+    guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    min_discount_percent: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    notify_free_games: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+class GuildNotification(Base):
+    """Deduplicação de alertas por servidor (um servidor não bloqueia outro)."""
+    __tablename__ = "guild_notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    app_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    offer_key: Mapped[str] = mapped_column(String(100), index=True)
+    discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("guild_id", "app_id", "offer_key", name="uq_guild_offer_notification"),)
