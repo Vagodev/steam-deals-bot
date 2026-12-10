@@ -317,3 +317,30 @@ def test_thread_permission_diagnostic_uses_send_messages_in_threads():
         view_channel=True, send_messages=True, send_messages_in_threads=False, embed_links=True
     ), is_thread=True)
     assert result["missing"] == ["Enviar mensagens em threads"]
+
+
+def test_channel_permission_history_calculates_recovered_downtime():
+    from datetime import datetime, timezone, timedelta
+    from app.outbox import summarize_channel_permission_history
+    start = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    records = [
+        {"guild_id": 1, "channel_id": 2, "status": "missing_permissions", "checked_at": start, "missing_permissions": "Enviar mensagens"},
+        {"guild_id": 1, "channel_id": 2, "status": "forbidden", "checked_at": start + timedelta(minutes=5), "missing_permissions": ""},
+        {"guild_id": 1, "channel_id": 2, "status": "ok", "checked_at": start + timedelta(minutes=17), "missing_permissions": ""},
+    ]
+    incidents = summarize_channel_permission_history(records, start + timedelta(minutes=20))
+    assert len(incidents) == 1
+    assert incidents[0]["status"] == "recovered"
+    assert incidents[0]["duration_seconds"] == 17 * 60
+    assert incidents[0]["last_failure_status"] == "forbidden"
+
+
+def test_channel_permission_history_keeps_ongoing_incident_open():
+    from datetime import datetime, timezone, timedelta
+    from app.outbox import summarize_channel_permission_history
+    start = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    records = [{"guild_id": 1, "channel_id": 2, "status": "not_found", "checked_at": start, "missing_permissions": ""}]
+    incidents = summarize_channel_permission_history(records, start + timedelta(minutes=9))
+    assert incidents[0]["status"] == "ongoing"
+    assert incidents[0]["duration_seconds"] == 9 * 60
+    assert incidents[0]["ended_at"] is None
