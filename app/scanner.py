@@ -5,7 +5,7 @@ import discord
 from sqlalchemy import select, desc, text
 from app.config import settings
 from app.db import SessionLocal, engine
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
@@ -132,15 +132,18 @@ async def _scan_once_unlocked():
     steam = SteamClient()
     try:
         items = {}
+        sources_ok = 0
         try:
             for x in await steam.featured_specials():
                 items[x["app_id"]] = x
+            sources_ok += 1
         except Exception:
             log.exception("Falha na vitrine de ofertas")
             await record_operational_event("steam", "featured_specials_failed", "A vitrine de ofertas da Steam falhou.", "warning")
         try:
             for x in await steam.paginated_specials():
                 items[x["app_id"]] = x
+            sources_ok += 1
         except Exception:
             log.exception("Falha na busca paginada")
             await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de ofertas da Steam falhou.", "warning")
@@ -152,6 +155,17 @@ async def _scan_once_unlocked():
             guild_configs = (await session.execute(select(GuildConfig).where(
                 GuildConfig.notifications_enabled.is_(True)
             ))).scalars().all()
+
+            # Só substitui o snapshot se as duas fontes responderam. Uma falha
+            # parcial da Steam não deve apagar promoções válidas do painel.
+            if sources_ok == 2:
+                await session.execute(__import__("sqlalchemy").delete(CurrentPromotion))
+                for item in items.values():
+                    session.add(CurrentPromotion(
+                        app_id=item["app_id"], original_cents=item["original_cents"],
+                        final_cents=item["final_cents"], discount_percent=item["discount_percent"],
+                        is_free=item["is_free"], observed_at=utcnow(),
+                    ))
 
             for item in items.values():
                 _, is_low = await save_offer(session, item)
