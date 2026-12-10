@@ -417,6 +417,7 @@ async def outbox_page(request: Request):
 <section><h1>Fila de entrega Discord</h1><div class="muted">Acompanhe mensagens pendentes, enviadas e isoladas após falhas repetidas.</div></section>
 <div class="stats" id="outbox-stats"><div class="stat"><small>Pendentes</small><strong>—</strong></div><div class="stat"><small>Enviadas</small><strong>—</strong></div><div class="stat"><small>Problemáticas</small><strong>—</strong></div><div class="stat"><small>Máximo de tentativas</small><strong>8</strong></div></div>
 <section><h2>Desempenho dos últimos 30 dias</h2><div class="muted" id="delivery-window">Métricas das tentativas concluídas.</div><div class="table-wrap"><table><thead><tr><th>Servidor</th><th>Tentativas</th><th>Entregues</th><th>Falhas</th><th>Sucesso</th><th>Tempo médio</th></tr></thead><tbody id="guild-metrics"><tr><td colspan="6" class="empty">Carregando métricas…</td></tr></tbody></table></div></section>
+<section><div class="section-head"><div><h2>Diagnóstico por servidor</h2><div class="muted">Sinais inferidos das falhas registradas nos últimos 30 dias; não é uma verificação ao vivo das permissões.</div></div></div><div id="outbox-diagnostics" class="history-list"><div class="empty">Carregando diagnósticos…</div></div></section>
 <div class="section-head"><div><h2>Mensagens recentes</h2><div class="muted">Falhas exibem apenas a classe do erro; nenhum conteúdo sensível é mostrado.</div></div><button class="btn" id="refresh">Atualizar</button></div>
 <div class="table-wrap"><table><thead><tr><th>Mensagem</th><th>Destino</th><th>Status</th><th>Tentativas</th><th>Última falha</th><th>Próxima tentativa</th><th>Ação</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="7" class="empty">Carregando…</td></tr></tbody></table></div>
 <div class="foot">Backoff exponencial a partir de 1 minuto, com teto de 6 horas e jitter. Erros permanentes ou 8 tentativas sem sucesso são movidos para Problemáticas. Reprocessar uma mensagem reinicia o contador.</div>
@@ -428,6 +429,7 @@ async function load(){
  const d=await r.json();
  document.querySelector('#delivery-window').textContent=d.metrics.window_label+' · '+d.metrics.attempts+' tentativas concluídas · '+d.metrics.success_rate+'% de sucesso · '+d.metrics.avg_duration_ms+' ms de duração média';
  document.querySelector('#guild-metrics').innerHTML=d.by_guild.length?d.by_guild.map(x=>'<tr><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</td><td>'+x.attempts+'</td><td>'+x.successes+'</td><td>'+x.failures+'</td><td>'+x.success_rate+'%</td><td>'+x.avg_duration_ms+' ms</td></tr>').join(''):'<tr><td colspan="6" class="empty">Ainda não há tentativas concluídas no período.</td></tr>';
+ document.querySelector('#outbox-diagnostics').innerHTML=d.diagnostics.length?d.diagnostics.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</strong><strong>'+esc(x.label)+'</strong></div><div class="muted" style="margin:6px 0">'+esc(x.diagnosis)+'</div><div>'+esc(x.recommendation)+'</div><div class="muted" style="margin-top:8px">Pendentes: '+x.pending+' · Problemáticas: '+x.dead+' · Falhas (30 dias): '+x.failures+' · Canal(is): '+esc(x.channel_ids.join(', ')||'—')+'</div><div class="muted">Evidências: '+esc(Object.entries(x.error_counts).map(([k,v])=>k+' ('+v+')').join(', ')||'sem classe de erro')+'</div></div>').join(''):'<div class="empty">Nenhuma falha recente exige diagnóstico.</div>';
  document.querySelector('#outbox-stats').innerHTML=[['Pendentes',d.summary.pending],['Enviadas',d.summary.sent],['Problemáticas',d.summary.dead],['Máximo de tentativas',8]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+x[1]+'</strong></div>').join('');
  document.querySelector('#outbox-rows').innerHTML=d.items.length?d.items.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong><div class="muted">#'+x.id+' · '+esc(x.dedupe_key)+'</div></td><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'<div class="muted">Canal '+esc(x.channel_id)+'</div></td><td>'+esc(x.status)+'</td><td>'+x.attempts+'</td><td>'+esc(x.last_error||'—')+'</td><td>'+date(x.next_attempt_at)+'</td><td>'+(x.status==='dead'?'<button class="btn primary" data-retry="'+x.id+'">Reprocessar</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="7" class="empty">Nenhuma mensagem na fila.</td></tr>';
 }
@@ -505,6 +507,51 @@ async def api_outbox(request: Request):
             "avg_duration_ms": avg_duration,
         },
     }
+
+
+@router.get("/api/outbox/diagnostics")
+async def api_outbox_diagnostics(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    cutoff = utcnow() - __import__("datetime").timedelta(days=30)
+    async with SessionLocal() as session:
+        attempts = (await session.execute(
+            select(DiscordOutboxAttempt).where(
+                DiscordOutboxAttempt.attempted_at >= cutoff,
+                DiscordOutboxAttempt.outcome == "failure",
+            )
+        )).scalars().all()
+        statuses = (await session.execute(
+            select(DiscordOutbox.guild_id, DiscordOutbox.channel_id, DiscordOutbox.status, func.count(DiscordOutbox.id))
+            .where(DiscordOutbox.status.in_(("pending", "dead")))
+            .group_by(DiscordOutbox.guild_id, DiscordOutbox.channel_id, DiscordOutbox.status)
+        )).all()
+
+    grouped = {}
+    for attempt in attempts:
+        group = grouped.setdefault(attempt.guild_id, {"error_counts": {}, "failures": 0, "pending": 0, "dead": 0, "channel_ids": set()})
+        error = attempt.error_class or "UnknownError"
+        group["error_counts"][error] = group["error_counts"].get(error, 0) + 1
+        group["failures"] += 1
+    for guild_id, channel_id, status, count in statuses:
+        group = grouped.setdefault(guild_id, {"error_counts": {}, "failures": 0, "pending": 0, "dead": 0, "channel_ids": set()})
+        group[status] += int(count)
+        group["channel_ids"].add(str(channel_id))
+
+    diagnostics = []
+    for guild_id, group in grouped.items():
+        diagnosis = diagnose_outbox_guild(group["error_counts"], group["pending"], group["dead"])
+        if diagnosis is None:
+            continue
+        diagnostics.append({
+            "guild_id": guild_id, **diagnosis,
+            "failures": group["failures"], "pending": group["pending"], "dead": group["dead"],
+            "channel_ids": sorted(group["channel_ids"]),
+            "error_counts": group["error_counts"],
+        })
+    severity_order = {"critical": 0, "warning": 1, "info": 2}
+    diagnostics.sort(key=lambda item: (severity_order.get(item["severity"], 3), -item["failures"], -item["dead"]))
+    return {"window_label": "Últimos 30 dias", "diagnostics": diagnostics}
 
 
 @router.post("/api/outbox/{outbox_id}/retry")
