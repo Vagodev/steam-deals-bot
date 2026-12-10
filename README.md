@@ -94,9 +94,22 @@ Configuração padrão:
 - Região da loja: `STEAM_COUNTRY=br`.
 - Idioma: `STEAM_LANGUAGE=brazilian`.
 
-O coletor combina a vitrine de ofertas especiais com a busca paginada de promoções. A Steam não oferece uma API pública que garanta a enumeração de 100% de todos os descontos ativos; portanto, a cobertura depende dos dados públicos disponibilizados pela loja. O bot não deve ser interpretado como uma listagem oficial e exaustiva de todo o catálogo.
+O coletor combina a vitrine de ofertas especiais com a busca paginada de promoções e uma busca adicional de ofertas temporariamente gratuitas. A Steam não oferece uma API pública que garanta a enumeração de 100% de todos os descontos ativos; portanto, a cobertura depende dos dados públicos disponibilizados pela loja. O bot não deve ser interpretado como uma listagem oficial e exaustiva de todo o catálogo.
 
 O intervalo de 15 minutos é o padrão. Reduzi-lo agressivamente pode causar limitação de requisições ou instabilidade no acesso à Steam.
+
+### Jogos grátis por tempo limitado
+
+Além dos descontos, o scanner consulta a busca pública da Steam Store para identificar ofertas temporariamente gratuitas. Os resultados são separados do snapshot de descontos e exibidos em uma seção própria do dashboard:
+
+- **Grátis para sempre (Free to Keep):** promoção temporária que concede uma licença permanente quando resgatada durante o período.
+- **Fim de semana grátis (Free Weekend):** acesso temporário para jogar; não equivale a receber o jogo permanentemente.
+- O dashboard mostra o preço normal quando a loja o informa e o horário da última observação.
+- O Discord publica embeds próprios para essas ofertas, com deduplicação por servidor e respeito aos comandos `/iniciar`, `/pausar` e `/retomar`.
+
+A detecção usa endpoints públicos da própria Steam Store e os metadados dos pacotes. Só classifica uma oferta quando encontra indicadores explícitos nos dados retornados. A Steam não oferece um endpoint público documentado que garanta encontrar todas as promoções gratuitas; portanto, a lista pode não ser exaustiva e o horário de término pode não estar disponível.
+
+**SteamDB:** é usada como referência visual e funcional, não como fonte automatizada. A SteamDB informa que não oferece API pública geral e não permite scraping/crawling automatizado. O bot não extrai páginas da SteamDB; consulta diretamente a Steam. Veja o [FAQ da SteamDB](https://steamdb.info/faq/) e a documentação oficial de [Free to Keep](https://partner.steamgames.com/doc/marketing/discounts/freetokeep).
 
 ## Arquitetura e persistência
 
@@ -113,7 +126,7 @@ O scanner usa um advisory lock do PostgreSQL para evitar que duas instâncias ex
 
 - `games`: catálogo dos jogos encontrados.
 - `offers`: observações de ofertas.
-- `current_promotions`: snapshot da lista de promoções atuais exibida no dashboard.
+- `current_promotions`: snapshot da lista de promoções atuais exibida no dashboard.\n- `current_free_promotions`: snapshot independente de ofertas Free to Keep e Free Weekend.
 - `price_history`: histórico de preços observado pelo serviço.
 - `guild_configs`: canal e estado de publicação de cada servidor.
 - `guild_notifications`: controle de duplicidade das publicações por servidor.
