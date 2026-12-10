@@ -9,7 +9,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer, PriceObservation, Notification, GuildNotification
+from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite
 from app.repository import stats
 
 router = APIRouter()
@@ -111,15 +111,15 @@ async def offers_page(request: Request):
         return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
     body = header("offers") + """
 <section><h1>Explorar ofertas</h1><div class="muted">Filtre o que o monitoramento já encontrou.</div></section>
-<div class="filters"><input id="q" type="search" placeholder="Buscar jogo pelo nome ou AppID"><input id="min_discount" type="number" min="0" max="100" placeholder="Desconto mín. %"><input id="max_price" type="number" min="0" step=".01" placeholder="Preço máx. R$"><select id="kind"><option value="all">Todos</option><option value="discount">Com desconto</option><option value="free">Gratuitos</option></select><select id="sort"><option value="recent">Mais recentes</option><option value="discount">Maior desconto</option><option value="price">Menor preço</option></select><button class="btn primary" id="apply">Filtrar</button></div>
-<div class="muted" id="count"></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Observado em</th></tr></thead><tbody id="results"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div>
+<div class="filters"><input id="q" type="search" placeholder="Buscar jogo pelo nome ou AppID"><input id="min_discount" type="number" min="0" max="100" placeholder="Desconto mín. %"><input id="max_price" type="number" min="0" step=".01" placeholder="Preço máx. R$"><select id="kind"><option value="all">Todos os tipos</option><option value="discount">Com desconto</option><option value="free">Gratuitos</option></select><select id="sort"><option value="recent">Mais recentes</option><option value="discount">Maior desconto</option><option value="price">Menor preço atual</option><option value="observed_low">Menor preço observado</option></select><label class="muted"><input id="favorites_only" type="checkbox"> Só favoritos</label><button class="btn primary" id="apply">Filtrar</button></div>
+<div class="muted" id="count"></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Menor observado</th><th>Favorito</th><th>Observado em</th></tr></thead><tbody id="results"><tr><td colspan="6" class="empty">Carregando…</td></tr></tbody></table></div>
 <div class="foot">A listagem exibe registros observados pelo bot; a cobertura não representa necessariamente todo o catálogo da Steam.</div>
 <script>
 const fmt=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function row(x){return '<tr><td><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="/game/'+x.app_id+'">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div></div></div></td><td class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td class="price">'+fmt(x.final_cents)+'</td><td><span class="old">'+fmt(x.original_cents)+'</span></td><td class="muted">'+esc(x.observed_at)+'</td></tr>'}
-async function load(){const p=new URLSearchParams();p.set('limit','100');p.set('sort',document.querySelector('#sort').value);p.set('q',document.querySelector('#q').value);p.set('min_discount',document.querySelector('#min_discount').value);p.set('max_price',document.querySelector('#max_price').value);p.set('kind',document.querySelector('#kind').value);const r=await fetch('/api/offers?'+p);if(!r.ok)throw new Error();const d=await r.json();document.querySelector('#count').textContent=d.total+' registros encontrados (máximo de 100 exibidos)';document.querySelector('#results').innerHTML=d.items.length?d.items.map(row).join(''):'<tr><td colspan="5" class="empty">Nenhum resultado com esses filtros.</td></tr>'}
-document.querySelector('#apply').addEventListener('click',()=>load().catch(()=>{}));document.querySelector('#q').addEventListener('keydown',e=>{if(e.key==='Enter')load().catch(()=>{})});load().catch(()=>document.querySelector('#results').innerHTML='<tr><td colspan="5" class="empty">Erro ao carregar ofertas.</td></tr>');
+function row(x){return '<tr><td><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="/game/'+x.app_id+'">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div></div></div></td><td class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td class="price">'+fmt(x.final_cents)+(x.is_observed_low?' <span title="Menor preço observado pelo bot">◆</span>':'')+'</td><td>'+ (x.min_observed_cents===null?'—':fmt(x.min_observed_cents))+'</td><td><button class="btn favorite-toggle" data-id="'+x.app_id+'" data-fav="'+(x.is_favorite?'1':'0')+'">'+(x.is_favorite?'★':'☆')+'</button></td><td class="muted">'+esc(x.observed_at)+'</td></tr>'}
+async function load(){const p=new URLSearchParams();p.set('limit','100');p.set('sort',document.querySelector('#sort').value);p.set('q',document.querySelector('#q').value);p.set('min_discount',document.querySelector('#min_discount').value);p.set('max_price',document.querySelector('#max_price').value);p.set('kind',document.querySelector('#kind').value);p.set('favorites_only',document.querySelector('#favorites_only').checked?'true':'false');const r=await fetch('/api/offers?'+p);if(!r.ok)throw new Error();const d=await r.json();document.querySelector('#count').textContent=d.total+' ofertas encontradas (máximo de 100 exibidas)';document.querySelector('#results').innerHTML=d.items.length?d.items.map(row).join(''):'<tr><td colspan="6" class="empty">Nenhuma oferta com esses filtros.</td></tr>'}
+document.querySelector('#apply').addEventListener('click',()=>load().catch(()=>{}));document.querySelector('#q').addEventListener('keydown',e=>{if(e.key==='Enter')load().catch(()=>{})});document.querySelector('#favorites_only').addEventListener('change',()=>load().catch(()=>{}));document.querySelector('#results').addEventListener('click',async e=>{const b=e.target.closest('.favorite-toggle');if(!b)return;const method=b.dataset.fav==='1'?'DELETE':'POST';const r=await fetch('/api/favorites/'+b.dataset.id,{method});if(r.ok)load();});load().catch(()=>document.querySelector('#results').innerHTML='<tr><td colspan="6" class="empty">Erro ao carregar ofertas.</td></tr>');
 </script>"""
     return HTMLResponse(shell("Ofertas", body))
 
@@ -155,12 +155,23 @@ async def api_offers(
     max_price: float | None = Query(default=None, ge=0),
     kind: str = "all",
     sort: str = "recent",
+    favorites_only: bool = False,
     limit: int = Query(default=40, ge=1, le=100),
 ):
     if not auth(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
+    price_stats = (
+        select(PriceObservation.app_id.label("app_id"),
+               func.min(PriceObservation.final_cents).label("min_observed_cents"))
+        .group_by(PriceObservation.app_id).subquery()
+    )
     async with SessionLocal() as session:
-        query = select(Offer, Game).join(Game, Game.app_id == Offer.app_id)
+        query = (
+            select(Offer, Game, price_stats.c.min_observed_cents, DashboardFavorite.app_id)
+            .join(Game, Game.app_id == Offer.app_id)
+            .outerjoin(price_stats, price_stats.c.app_id == Game.app_id)
+            .outerjoin(DashboardFavorite, DashboardFavorite.app_id == Game.app_id)
+        )
         if q.strip():
             term = f"%{q.strip()[:100]}%"
             if q.strip().isdigit():
@@ -175,13 +186,21 @@ async def api_offers(
             query = query.where(Offer.discount_percent > 0)
         elif kind == "free":
             query = query.where(Offer.is_free.is_(True))
-        order = desc(Offer.discount_percent) if sort == "discount" else asc(Offer.final_cents) if sort == "price" else desc(Offer.observed_at)
-        count_query = select(func.count()).select_from(query.subquery())
-        total = await session.scalar(count_query) or 0
+        if favorites_only:
+            query = query.where(DashboardFavorite.app_id.is_not(None))
+        if sort == "discount":
+            order = desc(Offer.discount_percent)
+        elif sort == "price":
+            order = asc(Offer.final_cents)
+        elif sort == "observed_low":
+            order = asc(price_stats.c.min_observed_cents).nulls_last()
+        else:
+            order = desc(Offer.observed_at)
+        total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
         result = await session.execute(query.order_by(order, desc(Offer.observed_at)).limit(limit))
         rows = result.all()
     items = []
-    for offer, game in rows:
+    for offer, game, min_observed, favorite_id in rows:
         observed = offer.observed_at
         if observed and observed.tzinfo is not None:
             observed = observed.astimezone(timezone.utc)
@@ -190,6 +209,9 @@ async def api_offers(
             "url": game.store_url, "discount": offer.discount_percent,
             "final_cents": offer.final_cents, "original_cents": offer.original_cents,
             "is_free": offer.is_free, "is_historical_low": offer.is_historical_low,
+            "min_observed_cents": int(min_observed) if min_observed is not None else None,
+            "is_observed_low": min_observed is not None and offer.final_cents <= min_observed,
+            "is_favorite": favorite_id is not None,
             "observed_at": observed.strftime("%d/%m/%Y %H:%M UTC") if observed else "",
         })
     return {"total": total, "items": items}
