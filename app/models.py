@@ -159,3 +159,14 @@ class GuildPriceChangeNotification(Base):
     discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (UniqueConstraint("guild_id", "event_id", name="uq_guild_price_change_event"),)
+
+
+class OperationalEvent(Base):
+    """Registro persistente e sanitizado de eventos operacionais."""
+    __tablename__ = "operational_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    severity: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    message: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
