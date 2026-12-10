@@ -10,10 +10,10 @@ from app.steam import BASE, SteamClient
 
 async def main():
     diagnostics = []
-    settings.steam_country = "br"
+    settings.steam_country = "BR"
     settings.steam_language = "brazilian"
     settings.max_scan_pages = 2
-    settings.page_size = 10
+    settings.page_size = 15
     settings.request_delay_seconds = 0
 
     endpoint = f"{BASE}/contenthub/querypaginated/specials/TopSellers/render/"
