@@ -271,6 +271,7 @@ class CurrentFreePromotion(Base):
     __tablename__ = "current_free_promotions"
     app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
     kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    original_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     game = relationship("Game")
