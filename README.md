@@ -187,6 +187,7 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 
 
 ### Diagnóstico de falhas de entrega Discord
+- A mesma área também mostra o estado global da conexão Discord em tempo real (desativado, conectando/desconectado ou online), latência e quantidade de servidores conectados. Esse indicador é separado dos diagnósticos por servidor: estar online não comprova permissões em cada canal, e estar desconectado pode explicar falhas simultâneas em vários destinos.
 - A página /outbox apresenta um diagnóstico por servidor com base nas falhas persistidas nos últimos 30 dias e no volume atual de mensagens pendentes/problemáticas.
 - O painel diferencia recusas de permissão (403/Forbidden), destinos não encontrados/inacessíveis, erros HTTP, rate limit (429), payload inválido e falhas recorrentes sem causa específica.
 - O diagnóstico inclui evidências, canal(is) relacionados e recomendações operacionais. O painel não altera permissões, configurações dos servidores nem reprocessa mensagens automaticamente.
