@@ -71,3 +71,11 @@ class GuildNotification(Base):
     discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (UniqueConstraint("guild_id", "app_id", "offer_key", name="uq_guild_offer_notification"),)
+
+
+class DashboardFavorite(Base):
+    """Favoritos persistentes do painel administrativo, independentes do Discord."""
+    __tablename__ = "dashboard_favorites"
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    game = relationship("Game")
