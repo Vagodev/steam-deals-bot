@@ -114,3 +114,16 @@ class DashboardWatch(Base):
     app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     game = relationship("Game")
+
+
+class WatchPriceEvent(Base):
+    """Notificação gerada quando o preço de um jogo acompanhado muda."""
+    __tablename__ = "watch_price_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    previous_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    current_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    game = relationship("Game")
