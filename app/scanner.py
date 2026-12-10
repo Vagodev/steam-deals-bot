@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
-from app.models import GuildConfig, GuildNotification, PriceAlert
+from app.models import GuildConfig, GuildNotification, PriceAlert, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed
@@ -40,10 +40,7 @@ async def _check_price_alerts(session, item):
         PriceAlert.target_cents >= item["final_cents"],
     ))).scalars().all()
     for alert in alerts:
-        alert.triggered_at = item.get("observed_at")
-        if alert.triggered_at is None:
-            from app.models import utcnow
-            alert.triggered_at = utcnow()
+        alert.triggered_at = utcnow()
         alert.triggered_price_cents = item["final_cents"]
     return len(alerts)
 
