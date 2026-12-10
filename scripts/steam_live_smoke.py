@@ -20,9 +20,11 @@ async def main():
             page = await client.get(f"{BASE}/specials/", params={"recnextbatch": 3, "snr": "1_4_4_", "cc": "BR", "l": "brazilian"})
             html = page.text
             soup = BeautifulSoup(html, "html.parser")
+            app_hrefs = re.findall(r"/app/[0-9]+", html)
+            data_app_ids = re.findall(r'data-ds-appid', html)
             diagnostics.extend([
                 f"Specials page status={page.status_code} bytes={len(page.content)} title={soup.title.get_text(' ', strip=True) if soup.title else 'missing'}",
-                f"app hrefs={len(re.findall(r'/app/\\d+', html))} data-ds-appid={len(re.findall(r'data-ds-appid', html))}",
+                f"app hrefs={len(app_hrefs)} data-ds-appid={len(data_app_ids)}",
             ])
             for token in ["Cyberpunk 2077", "data-ds-appid", "discount_pct", "sale_page_purchase_item", "g_rgSpecials", "specials"]:
                 diagnostics.append(f"token {token!r} count={html.count(token)}")
