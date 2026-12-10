@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
-from app.models import GuildConfig, GuildNotification
+from app.models import GuildConfig, GuildNotification, PriceAlert
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed
@@ -30,6 +30,23 @@ async def _guild_already_notified(session, guild_id: int, item) -> bool:
         GuildNotification.offer_key == offer_key(item),
     ).limit(1))
     return row is not None
+
+async def _check_price_alerts(session, item):
+    """Aciona cada alerta ativo uma única vez quando o preço atinge o alvo."""
+    alerts = (await session.execute(select(PriceAlert).where(
+        PriceAlert.app_id == item["app_id"],
+        PriceAlert.enabled.is_(True),
+        PriceAlert.triggered_at.is_(None),
+        PriceAlert.target_cents >= item["final_cents"],
+    ))).scalars().all()
+    for alert in alerts:
+        alert.triggered_at = item.get("observed_at")
+        if alert.triggered_at is None:
+            from app.models import utcnow
+            alert.triggered_at = utcnow()
+        alert.triggered_price_cents = item["final_cents"]
+    return len(alerts)
+
 
 async def scan_once():
     steam = SteamClient()
@@ -65,7 +82,7 @@ async def scan_once():
                 legacy_channel = await _get_channel(legacy_channel_id, channel_cache)
 
             for item in items.values():
-                offer, is_low = await save_offer(session, item)
+                offer, is_low = await save_offer(session, item)\n                await _check_price_alerts(session, item)
 
                 # Destino legado, preservado para quem ainda usa DISCORD_CHANNEL_ID.
                 if (item["discount_percent"] >= settings.min_discount_percent
