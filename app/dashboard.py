@@ -9,7 +9,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert
+from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
 
 router = APIRouter()
@@ -51,7 +51,7 @@ table{{width:100%;border-collapse:collapse;min-width:720px}}th,td{{padding:12px 
 
 
 def header(active="overview"):
-    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications")]
+    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers")]
     nav = "".join(f'<a class="{"active" if key == active else ""}" href="{url}">{label}</a>' for url, label, key in links)
     return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<a href="/logout">Sair</a></nav></header>'
 
@@ -237,3 +237,124 @@ async def api_history(request: Request, app_id: int):
 @router.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@router.get("/servers", response_class=HTMLResponse)
+async def servers_page(request: Request):
+    if not auth(request):
+        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    body = header("servers") + """
+<section><h1>Administração de servidores</h1>
+<div class="muted">Visão consolidada da configuração multi-servidor do Discord. Cada servidor mantém seus próprios canais, jogos monitorados e preferências.</div></section>
+<div class="stats" id="server-stats">
+<div class="stat"><small>Servidores configurados</small><strong>—</strong></div>
+<div class="stat"><small>Com notificações ativas</small><strong>—</strong></div>
+<div class="stat"><small>Jogos monitorados</small><strong>—</strong></div>
+<div class="stat"><small>Alertas de preço ativos</small><strong>—</strong></div></div>
+<div class="section-head"><div><h2>Servidores conectados</h2><div class="muted">Controle as notificações gerais sem afetar a configuração dos demais servidores.</div></div><button class="btn" id="refresh">Atualizar</button></div>
+<div id="server-list" class="grid2"><div class="panel empty">Carregando servidores…</div></div>
+<div class="foot">Os nomes dos servidores não são armazenados no banco; a identificação usa o ID do Discord. O painel não altera configurações de canal ou filtros.</div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=n=>Number(n||0).toLocaleString('pt-BR');
+async function load(){
+ const r=await fetch('/api/servers');if(!r.ok)throw Error('Falha ao consultar servidores');
+ const d=await r.json();
+ document.querySelector('#server-stats').innerHTML=[
+ ['Servidores configurados',d.summary.total],
+ ['Com notificações ativas',d.summary.enabled],
+ ['Jogos monitorados',d.summary.watched_games],
+ ['Alertas de preço ativos',d.summary.active_price_alerts]
+ ].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+num(x[1])+'</strong></div>').join('');
+ document.querySelector('#server-list').innerHTML=d.items.length?d.items.map(s=>'<article class="panel">'+
+ '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div class="muted">DISCORD GUILD ID</div><h2 style="margin:4px 0 8px">'+esc(s.guild_id)+'</h2><div class="muted">Canal: <code>'+esc(s.channel_id)+'</code></div></div>'+
+ '<span class="badge" style="padding:6px 9px;border-radius:8px;border:1px solid var(--line);color:'+(s.notifications_enabled?'var(--green)':'var(--red)')+'">'+(s.notifications_enabled?'Ativo':'Pausado')+'</span></div>'+
+ '<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0 10px">'+
+ [['Jogos acompanhados',s.watched_games],['Alertas preço ativos',s.active_price_alerts],['Alertas preço atingidos',s.triggered_price_alerts],['Promoções enviadas',s.promotion_notifications],['Variações enviadas',s.price_change_notifications]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong style="font-size:20px">'+num(x[1])+'</strong></div>').join('')+
+ '</div><div class="muted" style="font-size:12px;margin-bottom:12px">Desconto mínimo: '+s.min_discount_percent+'% · Jogos gratuitos: '+(s.notify_free_games?'Sim':'Não')+
+ ' · Quedas: '+(s.notify_drops?'Sim':'Não')+' · Novos mínimos: '+(s.notify_new_lows?'Sim':'Não')+' · Aumentos: '+(s.notify_rises?'Sim':'Não')+' · Variação mínima: '+s.min_change_percent+'%</div>'+
+ '<button class="btn '+(s.notifications_enabled?'':'primary')+'" data-guild="'+esc(s.guild_id)+'" data-enabled="'+(s.notifications_enabled?'1':'0')+'">'+(s.notifications_enabled?'Pausar notificações':'Retomar notificações')+'</button></article>').join(''):'<div class="panel empty">Nenhum servidor configurado. Use /configurar_canal em um servidor Discord para conectá-lo.</div>';
+}
+document.querySelector('#refresh').addEventListener('click',()=>load().catch(showError));
+document.querySelector('#server-list').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-guild]');if(!b)return;
+ b.disabled=true;
+ try{const r=await fetch('/api/servers/'+b.dataset.guild+'/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:b.dataset.enabled!=='1'})});if(!r.ok)throw Error();await load()}catch(_){showError()}finally{b.disabled=false}
+});
+function showError(){document.querySelector('#server-list').innerHTML='<div class="panel empty">Não foi possível carregar ou atualizar os servidores. Tente novamente.</div>'}
+load().catch(showError);
+</script>"""
+    return HTMLResponse(shell("Servidores", body))
+
+
+@router.get("/api/servers")
+async def api_servers(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        configs = (await session.execute(select(GuildConfig).order_by(GuildConfig.guild_id))).scalars().all()
+        items = []
+        total_watched = total_active_alerts = enabled = 0
+        for config in configs:
+            guild_id = config.guild_id
+            watched = await session.scalar(select(func.count(GuildWatchedGame.id)).where(
+                GuildWatchedGame.guild_id == guild_id
+            )) or 0
+            active_alerts = await session.scalar(select(func.count(GuildPriceAlert.id)).where(
+                GuildPriceAlert.guild_id == guild_id,
+                GuildPriceAlert.enabled.is_(True),
+                GuildPriceAlert.triggered_at.is_(None),
+            )) or 0
+            triggered_alerts = await session.scalar(select(func.count(GuildPriceAlert.id)).where(
+                GuildPriceAlert.guild_id == guild_id,
+                GuildPriceAlert.triggered_at.is_not(None),
+            )) or 0
+            promotions = await session.scalar(select(func.count(GuildNotification.id)).where(
+                GuildNotification.guild_id == guild_id
+            )) or 0
+            price_changes = await session.scalar(select(func.count(GuildPriceChangeNotification.id)).where(
+                GuildPriceChangeNotification.guild_id == guild_id
+            )) or 0
+            preference = await session.get(GuildPriceChangePreference, guild_id)
+            total_watched += watched
+            total_active_alerts += active_alerts
+            enabled += int(config.notifications_enabled)
+            items.append({
+                "guild_id": str(guild_id), "channel_id": str(config.channel_id),
+                "notifications_enabled": config.notifications_enabled,
+                "min_discount_percent": config.min_discount_percent,
+                "notify_free_games": config.notify_free_games,
+                "watched_games": watched, "active_price_alerts": active_alerts,
+                "triggered_price_alerts": triggered_alerts,
+                "promotion_notifications": promotions,
+                "price_change_notifications": price_changes,
+                "notify_drops": preference.notify_drops if preference else True,
+                "notify_new_lows": preference.notify_new_lows if preference else True,
+                "notify_rises": preference.notify_rises if preference else False,
+                "min_change_percent": preference.min_change_percent if preference else 1.0,
+            })
+    return {
+        "summary": {"total": len(items), "enabled": enabled,
+                    "watched_games": total_watched, "active_price_alerts": total_active_alerts},
+        "items": items,
+    }
+
+
+@router.post("/api/servers/{guild_id}/notifications")
+async def api_set_server_notifications(request: Request, guild_id: int):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    try:
+        payload = await request.json()
+        enabled = payload.get("enabled")
+        if not isinstance(enabled, bool):
+            return JSONResponse({"error": "enabled must be a boolean"}, status_code=400)
+    except Exception:
+        return JSONResponse({"error": "invalid JSON"}, status_code=400)
+    async with SessionLocal() as session:
+        config = await session.get(GuildConfig, guild_id)
+        if config is None:
+            return JSONResponse({"error": "server not found"}, status_code=404)
+        config.notifications_enabled = enabled
+        await session.commit()
+    return {"ok": True, "guild_id": str(guild_id), "notifications_enabled": enabled}
