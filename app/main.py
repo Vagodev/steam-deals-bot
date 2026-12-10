@@ -6,6 +6,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import settings
 from app.db import init_db
 from app.dashboard import router as dashboard_router
+from app.calendar import router as calendar_router
+from app.game_history import router as game_history_router
 from app.discord_bot import bot
 from app.scanner import scanner_loop
 
@@ -35,3 +37,5 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Steam Deals Bot", version="1.0.0", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", https_only=settings.cookie_secure)
 app.include_router(dashboard_router)
+app.include_router(calendar_router)
+app.include_router(game_history_router)
