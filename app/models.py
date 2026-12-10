@@ -218,3 +218,12 @@ class DiscordOutbox(Base):
     discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DiscordOutboxState(Base):
+    """Agendamento de tentativas e estado de dead-letter sem alterar discord_outbox."""
+    __tablename__ = "discord_outbox_state"
+    outbox_id: Mapped[int] = mapped_column(ForeignKey("discord_outbox.id", ondelete="CASCADE"), primary_key=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    dead_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
