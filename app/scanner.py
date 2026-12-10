@@ -220,7 +220,10 @@ async def _scan_once_unlocked():
                         game.header_image = item["header_image"]
                         game.store_url = item["store_url"]
                         import json
-                        game.categories = json.dumps(item.get("categories") or [], ensure_ascii=False)
+                        # Do not erase categories already stored for this game.
+                        categories = item.get("categories") or []
+                        if categories:
+                            game.categories = json.dumps(categories, ensure_ascii=False)
                     observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
