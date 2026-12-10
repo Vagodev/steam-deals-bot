@@ -270,7 +270,7 @@ async def _resolve_channel(channel_id):
             channel = await bot.fetch_channel(channel_id)
         except Exception as exc:
             log.warning("Canal Discord indisponível para entrega pendente (ID %s; %s).", channel_id, type(exc).__name__)
-            raise ChannelResolutionError(type(exc).__name__) from exc
+            raise ChannelResolutionError(outbox_error_code(exc)) from exc
     if channel is None:
         raise ChannelResolutionError("channel_unavailable")
     return channel
@@ -293,6 +293,16 @@ def outbox_backoff_seconds(attempts: int, item_id: int = 0) -> int:
 
 def is_permanent_outbox_error(exc: Exception) -> bool:
     """Erros de destino/permissão e payload inválido não melhoram com repetição."""
+    if isinstance(exc, ChannelResolutionError):
+        code = exc.error_class
+        if code in {"Forbidden", "NotFound", "InvalidArgument"}:
+            return True
+        if code.startswith("HTTPException_"):
+            try:
+                status = int(code.rsplit("_", 1)[-1])
+                return 400 <= status < 500 and status != 429
+            except ValueError:
+                return False
     if isinstance(exc, (discord.Forbidden, discord.NotFound, discord.InvalidArgument, json.JSONDecodeError)):
         return True
     if isinstance(exc, discord.HTTPException):
