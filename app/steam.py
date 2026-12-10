@@ -53,6 +53,89 @@ class SteamClient:
         data = r.json()
         return [x for item in data.get("specials", {}).get("items", []) if (x := self.normalize(item))]
 
+    async def specials_page_batches(self):
+        """Lê os blocos do hub /specials da Steam, fonte da página indicada."""
+        import re
+        from bs4 import BeautifulSoup
+
+        found = {}
+        complete = False
+        endpoint = f"{BASE}/contenthub/querypaginated/specials/TopSellers/render/"
+        for page in range(settings.max_scan_pages):
+            params = {
+                "query": "", "start": page * settings.page_size,
+                "count": settings.page_size, "cc": settings.steam_country,
+                "l": settings.steam_language, "v": 4, "tag": "",
+            }
+            response = await self.client.get(endpoint, params=params)
+            response.raise_for_status()
+            html = response.text
+            try:
+                payload = response.json()
+                html = payload.get("results_html") or payload.get("html") or html
+                if not isinstance(html, str):
+                    html = response.text
+            except ValueError:
+                pass
+
+            soup = BeautifulSoup(html, "html.parser")
+            cards = soup.select("a.search_result_row, a.tab_item, [data-ds-appid]")
+            page_items = 0
+            seen_on_page = set()
+            for card in cards:
+                raw_ids = card.get("data-ds-appid", "")
+                if not raw_ids:
+                    match = re.search(r"/app/(\d+)", card.get("href", ""))
+                    raw_ids = match.group(1) if match else ""
+                for raw_id in re.findall(r"\d+", str(raw_ids)):
+                    app_id = int(raw_id)
+                    if app_id in seen_on_page:
+                        continue
+                    seen_on_page.add(app_id)
+                    title_node = card.select_one(".title, .tab_item_name")
+                    name = title_node.get_text(" ", strip=True) if title_node else ""
+                    if not name:
+                        continue
+
+                    def cents(selector, attrs):
+                        node = card.select_one(selector)
+                        if not node:
+                            return None
+                        for attr in attrs:
+                            value = node.get(attr)
+                            if value and str(value).isdigit():
+                                return int(value)
+                        raw = re.sub(r"[^0-9,]", "", node.get_text(" ", strip=True))
+                        if not raw:
+                            return None
+                        return int(raw.replace(".", "").replace(",", ""))
+
+                    final_price = cents(".discount_final_price, .search_price", ("data-price-final", "data-final-price"))
+                    original_price = cents(".discount_original_price", ("data-price-initial", "data-original-price"))
+                    discount_node = card.select_one(".discount_pct")
+                    match = re.search(r"(\d+)\s*%", discount_node.get_text(" ", strip=True)) if discount_node else None
+                    discount = int(match.group(1)) if match else 0
+                    if final_price is None:
+                        continue
+                    original_price = original_price if original_price is not None else final_price
+                    image_node = card.select_one("img")
+                    normalized = self.normalize({
+                        "id": app_id, "name": name, "final_price": final_price,
+                        "original_price": original_price, "discount_percent": discount,
+                        "header_image": image_node.get("src") if image_node else None,
+                    })
+                    if normalized and normalized["original_cents"] > normalized["final_cents"]:
+                        found[app_id] = normalized
+                        page_items += 1
+
+            if page_items == 0 or len(cards) < settings.page_size:
+                complete = True
+                break
+            await asyncio.sleep(settings.request_delay_seconds)
+
+        log.info("Hub /specials: %s jogos únicos encontrados (%s)", len(found), "completo" if complete else "parcial")
+        return list(found.values()), complete
+
     async def paginated_specials(self):
         """Varre a busca pública de promoções em várias ordenações para ampliar a cobertura.
 
@@ -61,6 +144,14 @@ class SteamClient:
         os resultados válidos das demais.
         """
         found = {}
+        specials_page_complete = False
+        try:
+            page_items, specials_page_complete = await self.specials_page_batches()
+            for item in page_items:
+                found[item["app_id"]] = item
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            log.warning("Hub /specials indisponível; usando busca complementar: %s", type(exc).__name__)
+
         sort_orders = (
             None,           # relevância padrão da Steam
             "Price_ASC",    # menor preço primeiro
@@ -146,7 +237,7 @@ class SteamClient:
         if successful_sweeps == 0:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
-        self.last_crawl_complete = successful_sweeps >= 3
+        self.last_crawl_complete = specials_page_complete or successful_sweeps >= 3
         if failed_sweeps:
             log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
         log.info(
