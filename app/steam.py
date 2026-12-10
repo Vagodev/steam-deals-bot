@@ -88,7 +88,7 @@ class SteamClient:
             response.raise_for_status()
             payload = response.json()
             html = payload.get("items_html", "") or ""
-            for raw_id in re.findall(r"data-ds-appid=['\\"](\\d+)", html):
+            for raw_id in re.findall(r'data-ds-appid="(\d+)"', html):
                 found[int(raw_id)] = True
             if len(found) >= max_items or not html:
                 break
