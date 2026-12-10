@@ -122,6 +122,46 @@ async def enqueue_guild_promotion(session, config, item, historical_low=False):
     return await _enqueue_payload(session, dedupe_key, config, payload)
 
 
+
+async def enqueue_guild_free_promotion(session, config, item):
+    """Enfileira uma oferta temporariamente gratuita com deduplicação por servidor."""
+    from datetime import timezone
+    ends_at = item.get("ends_at")
+    end_key = int(ends_at.timestamp()) if ends_at else "unknown"
+    offer_key = f"free:{item['kind']}:{end_key}"
+    exists = await session.scalar(select(GuildNotification.id).where(
+        GuildNotification.guild_id == config.guild_id,
+        GuildNotification.app_id == item["app_id"],
+        GuildNotification.offer_key == offer_key,
+    ))
+    if exists:
+        return False
+    marker = GuildNotification(
+        guild_id=config.guild_id, app_id=item["app_id"], offer_key=offer_key,
+        discord_message_id=None,
+    )
+    session.add(marker)
+    await session.flush()
+    label = "GRÁTIS PARA SEMPRE" if item["kind"] == "free_to_keep" else "FIM DE SEMANA GRÁTIS"
+    description = f"**{label}** · Steam Brasil"
+    if ends_at:
+        description += f"\\nTermina em: {ends_at.astimezone(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}"
+    payload = {
+        "notification_type": "guild_free_promotion", "notification_id": marker.id,
+        "title": f"🎁 {item['name']}"[:256], "url": item["store_url"],
+        "description": description, "color": 0x57F287,
+        "fields": [
+            {"name": "Oferta", "value": label, "inline": True},
+            {"name": "Preço normal", "value": brl(item.get("original_cents", 0)), "inline": True},
+        ],
+        "image": item.get("header_image"),
+        "footer": "Steam Deals Bot • Oferta gratuita temporária • Confira as condições na Steam",
+    }
+    return await _enqueue_payload(
+        session, f"guild-free:{config.guild_id}:{item['app_id']}:{offer_key}", config, payload
+    )
+
+
 async def enqueue_guild_price_change(session, config, item, event):
     dedupe_key = f"guild-price-change:{config.guild_id}:{event.id}"
     exists = await session.scalar(
@@ -347,7 +387,10 @@ async def deliver_pending_outbox(limit=100):
             .outerjoin(DiscordOutboxState, DiscordOutboxState.outbox_id == DiscordOutbox.id)
             .where(
                 DiscordOutbox.status == "pending",
-                DiscordOutbox.payload.like('%"notification_type": "guild_promotion"%'),
+                or_(
+                    DiscordOutbox.payload.like('%"notification_type": "guild_promotion"%'),
+                    DiscordOutbox.payload.like('%"notification_type": "guild_free_promotion"%'),
+                ),
                 or_(
                     DiscordOutboxState.outbox_id.is_(None),
                     DiscordOutboxState.next_attempt_at.is_(None),
@@ -430,7 +473,7 @@ async def deliver_pending_outbox(limit=100):
                         state.dead_at = None
                     notification_type = payload.get("notification_type")
                     notification_id = payload.get("notification_id")
-                    if notification_type == "guild_promotion" and notification_id:
+                    if notification_type in {"guild_promotion", "guild_free_promotion"} and notification_id:
                         marker = await session.get(GuildNotification, notification_id)
                         if marker is not None:
                             marker.discord_message_id = str(message.id)
