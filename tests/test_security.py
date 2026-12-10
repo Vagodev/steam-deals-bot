@@ -1,3 +1,7 @@
+import pytest
+from pydantic import ValidationError
+
+from app.config import Settings
 from app.security import is_same_origin_request
 from app.dashboard import (
     LOGIN_ATTEMPT_LIMIT,
@@ -42,3 +46,13 @@ def test_login_throttle_isolated_per_client():
     assert login_retry_after(second, now=2004) == 0
     clear_login_failures(first)
     clear_login_failures(second)
+
+
+def test_settings_reject_known_placeholder_session_secret():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, session_secret="replace-with-a-long-random-secret")
+
+
+def test_settings_reject_known_placeholder_dashboard_password():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, dashboard_password="change-this-long-password")
