@@ -252,3 +252,15 @@ class ChannelPermissionCheck(Base):
     status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
     missing_permissions: Mapped[str] = mapped_column(Text, default="", nullable=False)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class CurrentPromotion(Base):
+    """Snapshot das promoções atualmente encontradas na Steam."""
+    __tablename__ = "current_promotions"
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
+    original_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    final_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    discount_percent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_free: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    game = relationship("Game")

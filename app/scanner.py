@@ -2,10 +2,10 @@ import asyncio
 import logging
 import time
 import discord
-from sqlalchemy import select, desc, text
+from sqlalchemy import select, desc, text, delete
 from app.config import settings
 from app.db import SessionLocal, engine
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
@@ -132,69 +132,47 @@ async def _scan_once_unlocked():
     steam = SteamClient()
     try:
         items = {}
+        sources_ok = 0
         try:
             for x in await steam.featured_specials():
                 items[x["app_id"]] = x
+            sources_ok += 1
         except Exception:
             log.exception("Falha na vitrine de ofertas")
             await record_operational_event("steam", "featured_specials_failed", "A vitrine de ofertas da Steam falhou.", "warning")
         try:
             for x in await steam.paginated_specials():
                 items[x["app_id"]] = x
+            sources_ok += 1
         except Exception:
             log.exception("Falha na busca paginada")
             await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de ofertas da Steam falhou.", "warning")
 
         sent = 0
-        channel_cache = {}
         async with SessionLocal() as session:
+            # Cada servidor que iniciou o serviço recebe automaticamente todas
+            # as ofertas encontradas. Não há filtros nem cadastro de jogos.
             guild_configs = (await session.execute(select(GuildConfig).where(
                 GuildConfig.notifications_enabled.is_(True)
             ))).scalars().all()
 
-            # Mantém compatibilidade com a instalação antiga: o canal definido
-            # em DISCORD_CHANNEL_ID continua recebendo alertas.
-            legacy_channel_id = settings.discord_channel_id or 0
-            configured_channel_ids = {cfg.channel_id for cfg in guild_configs}
-            # Se o canal legado também foi cadastrado por /configurar_canal,
-            # a configuração por servidor tem prioridade (inclusive filtros).
-            use_legacy_channel = bool(legacy_channel_id and legacy_channel_id not in configured_channel_ids)
+            # Só substitui o snapshot se as duas fontes responderam. Uma falha
+            # parcial da Steam não deve apagar promoções válidas do painel.
+            if sources_ok == 2:
+                await session.execute(delete(CurrentPromotion))
+
             for item in items.values():
-                previous_observation = await session.scalar(
-                    select(PriceObservation).where(PriceObservation.app_id == item["app_id"])
-                    .order_by(desc(PriceObservation.observed_at), desc(PriceObservation.id)).limit(1)
-                )
-                minimum_before = await session.scalar(
-                    select(PriceObservation.final_cents)
-                    .where(PriceObservation.app_id == item["app_id"])
-                    .order_by(PriceObservation.final_cents.asc()).limit(1)
-                )
-                offer, is_low = await save_offer(session, item)
-                price_event = await _record_watch_price_event(
-                    session, item, previous_observation, minimum_before
-                )
-                await _notify_guild_price_change(session, item, price_event)
-                await _check_price_alerts(session, item)
-                await _notify_guild_price_alerts(session, item, channel_cache)
-
-                # Canal global legado: a intenção é persistida junto ao ciclo,
-                # mesmo se o Discord estiver temporariamente indisponível.
-                if (use_legacy_channel
-                    and item["discount_percent"] >= settings.min_discount_percent
-                    and (not item["is_free"] or settings.notify_free_games)):
-                    await enqueue_legacy_promotion(
-                        session, legacy_channel_id, item,
-                        is_low and settings.historical_low_alerts,
-                    )
-
-                # Cada servidor recebe uma intenção durável e independente.
-                for cfg in guild_configs:
-                    if item["discount_percent"] < cfg.min_discount_percent:
-                        continue
-                    if item["is_free"] and not cfg.notify_free_games:
-                        continue
+                _, is_low = await save_offer(session, item)
+                # save_offer faz flush do jogo antes de inserir a linha com FK.
+                if sources_ok == 2:
+                    session.add(CurrentPromotion(
+                        app_id=item["app_id"], original_cents=item["original_cents"],
+                        final_cents=item["final_cents"], discount_percent=item["discount_percent"],
+                        is_free=item["is_free"], observed_at=utcnow(),
+                    ))
+                for config in guild_configs:
                     await enqueue_guild_promotion(
-                        session, cfg, item,
+                        session, config, item,
                         is_low and settings.historical_low_alerts,
                     )
                 await session.flush()
