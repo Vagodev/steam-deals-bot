@@ -11,7 +11,11 @@ class SteamClient:
         self.last_crawl_complete = True
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
-            headers={"User-Agent": "SteamDealsBot/1.0 (Discord deals notifier)"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Referer": "https://store.steampowered.com/specials/",
+                "X-Requested-With": "XMLHttpRequest",
+            },
             follow_redirects=True,
         )
 
