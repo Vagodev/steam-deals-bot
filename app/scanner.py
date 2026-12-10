@@ -1,12 +1,13 @@
 import asyncio
 import logging
+import discord
 from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
 from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
-from app.discord_bot import bot, build_embed
+from app.discord_bot import bot, build_embed, brl
 
 log = logging.getLogger(__name__)
 
