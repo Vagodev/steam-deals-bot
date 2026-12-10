@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
-from app.models import GuildConfig, GuildNotification, PriceAlert, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed
@@ -45,6 +45,47 @@ async def _check_price_alerts(session, item):
     return len(alerts)
 
 
+async def _notify_guild_price_alerts(session, item, channel_cache):
+    """Notifica o servidor no canal atualmente configurado e só então aciona o alerta."""
+    alerts = (await session.execute(
+        select(GuildPriceAlert, GuildConfig).join(
+            GuildConfig, GuildConfig.guild_id == GuildPriceAlert.guild_id
+        ).where(
+            GuildPriceAlert.app_id == item["app_id"],
+            GuildPriceAlert.enabled.is_(True),
+            GuildPriceAlert.triggered_at.is_(None),
+            GuildPriceAlert.target_cents >= item["final_cents"],
+            GuildConfig.notifications_enabled.is_(True),
+        )
+    )).all()
+    notified = 0
+    for alert, config in alerts:
+        if not bot.is_ready():
+            continue
+        channel = await _get_channel(config.channel_id, channel_cache)
+        if channel is None:
+            continue
+        try:
+            embed = discord.Embed(
+                title=f"🎯 Preço-alvo atingido: {item['name']}"[:256],
+                url=item["store_url"],
+                description=f"O preço chegou a **{brl(item['final_cents'])}**, abaixo do seu alvo de **{brl(alert.target_cents)}**.",
+                color=0x57F287,
+            )
+            embed.add_field(name="Preço atual", value=brl(item["final_cents"]), inline=True)
+            embed.add_field(name="Preço-alvo", value=brl(alert.target_cents), inline=True)
+            embed.set_footer(text="Steam Deals Bot • Alerta personalizado")
+            if item.get("header_image"):
+                embed.set_thumbnail(url=item["header_image"])
+            await channel.send(embed=embed)
+            alert.triggered_at = utcnow()
+            alert.triggered_price_cents = item["final_cents"]
+            notified += 1
+        except Exception:
+            log.exception("Falha ao enviar alerta de preço %s para servidor %s", alert.id, alert.guild_id)
+    return notified
+
+
 async def scan_once():
     steam = SteamClient()
     try:
@@ -80,7 +121,7 @@ async def scan_once():
 
             for item in items.values():
                 offer, is_low = await save_offer(session, item)
-                await _check_price_alerts(session, item)
+                await _check_price_alerts(session, item)\n                await _notify_guild_price_alerts(session, item, channel_cache)
 
                 # Destino legado, preservado para quem ainda usa DISCORD_CHANNEL_ID.
                 if (item["discount_percent"] >= settings.min_discount_percent
