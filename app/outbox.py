@@ -493,3 +493,44 @@ def diagnose_channel_permissions(permissions, is_thread=False):
         "missing": missing,
         "can_send_embeds": not missing,
     }
+
+
+def summarize_channel_permission_history(records, now):
+    """Converte snapshots cronológicos em incidentes observados e duração estimada."""
+    grouped = {}
+    for record in records:
+        key = (int(record["guild_id"]), int(record["channel_id"]))
+        grouped.setdefault(key, []).append(record)
+    incidents = []
+    for (guild_id, channel_id), snapshots in grouped.items():
+        snapshots.sort(key=lambda item: item["checked_at"])
+        opened = None
+        latest_bad = None
+        for snapshot in snapshots:
+            if snapshot["status"] == "ok":
+                if opened is not None:
+                    end = snapshot["checked_at"]
+                    incidents.append({
+                        "guild_id": guild_id, "channel_id": channel_id,
+                        "started_at": opened["checked_at"].isoformat(),
+                        "ended_at": end.isoformat(),
+                        "duration_seconds": max(0, int((end - opened["checked_at"]).total_seconds())),
+                        "status": "recovered", "last_failure_status": latest_bad["status"],
+                        "missing_permissions": latest_bad.get("missing_permissions", ""),
+                    })
+                    opened = None
+                    latest_bad = None
+            else:
+                if opened is None:
+                    opened = snapshot
+                latest_bad = snapshot
+        if opened is not None:
+            incidents.append({
+                "guild_id": guild_id, "channel_id": channel_id,
+                "started_at": opened["checked_at"].isoformat(), "ended_at": None,
+                "duration_seconds": max(0, int((now - opened["checked_at"]).total_seconds())),
+                "status": "ongoing", "last_failure_status": latest_bad["status"],
+                "missing_permissions": latest_bad.get("missing_permissions", ""),
+            })
+    incidents.sort(key=lambda item: item["started_at"], reverse=True)
+    return incidents
