@@ -212,7 +212,7 @@ async def api_free_promotions(request: Request, q: str = ""):
             "image": game.header_image, "url": game.store_url,
             "kind": promotion.kind,
             "kind_label": "Grátis para sempre" if promotion.kind == "free_to_keep" else "Fim de semana grátis",
-            "original_cents": 0, "ends_at": ends_at.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if ends_at else None,
+            "original_cents": promotion.original_cents, "ends_at": ends_at.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if ends_at else None,
             "observed_at": observed.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if observed else "",
         })
     return {"total": total, "items": items}
