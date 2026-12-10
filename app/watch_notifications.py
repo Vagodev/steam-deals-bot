@@ -6,7 +6,7 @@ from sqlalchemy import select, desc, update
 from starlette.status import HTTP_303_SEE_OTHER
 
 from app.db import SessionLocal
-from app.models import Game, WatchPriceEvent
+from app.models import Game, WatchPriceEvent, DashboardWatch
 
 router = APIRouter()
 
@@ -49,7 +49,7 @@ async def list_watch_notifications(request: Request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     async with SessionLocal() as session:
         total_rows = (await session.execute(
-            select(WatchPriceEvent, Game).join(Game, Game.app_id == WatchPriceEvent.app_id)
+            select(WatchPriceEvent, Game).join(Game, Game.app_id == WatchPriceEvent.app_id).join(DashboardWatch, DashboardWatch.app_id == WatchPriceEvent.app_id)
             .order_by(desc(WatchPriceEvent.created_at), desc(WatchPriceEvent.id)).limit(100)
         )).all()
         unread = sum(1 for event, game in total_rows if not event.is_read)
