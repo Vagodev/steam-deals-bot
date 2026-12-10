@@ -7,10 +7,10 @@ from app.config import settings
 from app.db import SessionLocal, engine
 from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, utcnow
 from app.steam import SteamClient
-from app.repository import save_offer, should_notify, record_notification, offer_key
+from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
 from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
-from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, deliver_pending_outbox
+from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, enqueue_legacy_promotion, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
 
@@ -159,10 +159,6 @@ async def _scan_once_unlocked():
             # Se o canal legado também foi cadastrado por /configurar_canal,
             # a configuração por servidor tem prioridade (inclusive filtros).
             use_legacy_channel = bool(legacy_channel_id and legacy_channel_id not in configured_channel_ids)
-            legacy_channel = None
-            if use_legacy_channel and bot.is_ready():
-                legacy_channel = await _get_channel(legacy_channel_id, channel_cache)
-
             for item in items.values():
                 previous_observation = await session.scalar(
                     select(PriceObservation).where(PriceObservation.app_id == item["app_id"])
@@ -181,19 +177,15 @@ async def _scan_once_unlocked():
                 await _check_price_alerts(session, item)
                 await _notify_guild_price_alerts(session, item, channel_cache)
 
-                # Destino legado, preservado para quem ainda usa DISCORD_CHANNEL_ID.
-                if (item["discount_percent"] >= settings.min_discount_percent
-                    and (not item["is_free"] or settings.notify_free_games)
-                    and legacy_channel is not None
-                    and await should_notify(session, item)):
-                    try:
-                        msg = await legacy_channel.send(embed=build_embed(
-                            item, is_low and settings.historical_low_alerts
-                        ))
-                        await record_notification(session, item, str(msg.id))
-                        sent += 1
-                    except Exception:
-                        log.exception("Falha ao publicar AppID %s no canal legado", item["app_id"])
+                # Canal global legado: a intenção é persistida junto ao ciclo,
+                # mesmo se o Discord estiver temporariamente indisponível.
+                if (use_legacy_channel
+                    and item["discount_percent"] >= settings.min_discount_percent
+                    and (not item["is_free"] or settings.notify_free_games)):
+                    await enqueue_legacy_promotion(
+                        session, legacy_channel_id, item,
+                        is_low and settings.historical_low_alerts,
+                    )
 
                 # Cada servidor recebe uma intenção durável e independente.
                 for cfg in guild_configs:
