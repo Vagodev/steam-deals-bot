@@ -264,3 +264,13 @@ class CurrentPromotion(Base):
     is_free: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     game = relationship("Game")
+
+
+class CurrentFreePromotion(Base):
+    """Snapshot de ofertas temporariamente gratuitas, separado dos descontos comuns."""
+    __tablename__ = "current_free_promotions"
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    game = relationship("Game")
