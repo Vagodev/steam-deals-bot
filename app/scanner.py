@@ -2,9 +2,9 @@ import asyncio
 import logging
 import time
 import discord
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, text
 from app.config import settings
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
@@ -184,7 +184,7 @@ async def _notify_guild_price_change(session, item, event, channel_cache):
             log.exception("Falha ao enviar variação de preço AppID %s para servidor %s", item["app_id"], subscription.guild_id)
     return sent
 
-async def scan_once():
+async def _scan_once_unlocked():
     steam = SteamClient()
     try:
         items = {}
@@ -285,6 +285,40 @@ async def scan_once():
         return {"found": len(items), "sent": sent}
     finally:
         await steam.close()
+
+
+# PostgreSQL session-level advisory lock: serializa o scanner entre processos/replicas.
+# A conexão do lock permanece reservada durante todo o ciclo; o lock é liberado
+# explicitamente no finally e também pelo PostgreSQL se a conexão cair.
+_SCANNER_ADVISORY_LOCK_KEY = 73190420261210
+
+
+async def scan_once():
+    if engine.dialect.name != "postgresql":
+        return await _scan_once_unlocked()
+
+    async with engine.connect() as lock_connection:
+        acquired = await lock_connection.scalar(
+            text("SELECT pg_try_advisory_lock(:lock_key)"),
+            {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+        )
+        await lock_connection.commit()
+        if not acquired:
+            log.info("Ciclo ignorado: outra instância já mantém o bloqueio do scanner.")
+            return {"found": 0, "sent": 0, "skipped": "scanner_lock_held"}
+
+        try:
+            return await _scan_once_unlocked()
+        finally:
+            try:
+                await lock_connection.execute(
+                    text("SELECT pg_advisory_unlock(:lock_key)"),
+                    {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+                )
+                await lock_connection.commit()
+            except Exception:
+                # Fechar a conexão também libera o advisory lock no PostgreSQL.
+                log.exception("Não foi possível liberar explicitamente o bloqueio do scanner.")
 
 async def scanner_loop():
     try:
