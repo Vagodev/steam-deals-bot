@@ -160,15 +160,16 @@ async def _scan_once_unlocked():
             # parcial da Steam não deve apagar promoções válidas do painel.
             if sources_ok == 2:
                 await session.execute(delete(CurrentPromotion))
-                for item in items.values():
+
+            for item in items.values():
+                _, is_low = await save_offer(session, item)
+                # save_offer faz flush do jogo antes de inserir a linha com FK.
+                if sources_ok == 2:
                     session.add(CurrentPromotion(
                         app_id=item["app_id"], original_cents=item["original_cents"],
                         final_cents=item["final_cents"], discount_percent=item["discount_percent"],
                         is_free=item["is_free"], observed_at=utcnow(),
                     ))
-
-            for item in items.values():
-                _, is_low = await save_offer(session, item)
                 for config in guild_configs:
                     await enqueue_guild_promotion(
                         session, config, item,
