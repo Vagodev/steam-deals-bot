@@ -107,7 +107,7 @@ Além dos descontos, o scanner consulta a busca pública da Steam Store para ide
 - O dashboard mostra o preço normal quando a loja o informa e o horário da última observação.
 - O Discord publica embeds próprios para essas ofertas, com deduplicação por servidor e respeito aos comandos `/iniciar`, `/pausar` e `/retomar`.
 
-A detecção usa endpoints públicos da própria Steam Store e os metadados dos pacotes. Só classifica uma oferta quando encontra indicadores explícitos nos dados retornados. A Steam não oferece um endpoint público documentado que garanta encontrar todas as promoções gratuitas; portanto, a lista pode não ser exaustiva e o horário de término pode não estar disponível.
+A detecção usa endpoints públicos da própria Steam Store e os metadados dos pacotes. O scanner consulta até 60 candidatos gratuitos por ciclo para limitar o volume de requisições. Só classifica uma oferta quando encontra indicadores explícitos nos dados retornados. A Steam não oferece um endpoint público documentado que garanta encontrar todas as promoções gratuitas; portanto, a lista pode não ser exaustiva e o horário de término pode não estar disponível.
 
 **SteamDB:** é usada como referência visual e funcional, não como fonte automatizada. A SteamDB informa que não oferece API pública geral e não permite scraping/crawling automatizado. O bot não extrai páginas da SteamDB; consulta diretamente a Steam. Veja o [FAQ da SteamDB](https://steamdb.info/faq/) e a documentação oficial de [Free to Keep](https://partner.steamgames.com/doc/marketing/discounts/freetokeep).
 
