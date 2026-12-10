@@ -46,6 +46,13 @@ async def main():
                         parent = parent.parent
                 diagnostics.append(f"DISCOUNT NODE PARENT: tag={parent.name} class={parent.get('class')} text={parent.get_text(' ', strip=True)[:300]}")
 
+            for anchor in soup.select('a[href*="/app/"]')[:3]:
+                price_node = anchor.select_one("[aria-label*='desconto']")
+                diagnostics.append(f"PAGE CARD aria-label={price_node.get('aria-label') if price_node else None}")
+            app_probe = await client.get(f"{BASE}/api/appdetails/", params={"appids": 3240220, "cc": "BR", "l": "brazilian"})
+            app_payload = app_probe.json().get("3240220", {})
+            app_data = app_payload.get("data") or {}
+            diagnostics.append(f"appdetails status={app_probe.status_code} success={app_payload.get('success')} currency={(app_data.get('price_overview') or {}).get('currency')} price_overview={app_data.get('price_overview')}")
             featured = await client.get(f"{BASE}/api/featuredcategories/", params={"cc": "BR", "l": "brazilian"})
             featured_payload = featured.json()
             specials = (featured_payload.get("specials") or {}).get("items") or []
