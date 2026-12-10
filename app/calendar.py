@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from html import escape
 
 from fastapi import APIRouter, Request
@@ -50,7 +51,7 @@ document.querySelector('#events').innerHTML=d.events.map(e=>'<article class="car
 async def api_sales(request: Request):
     if not authorized(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    today = date.today()
+    today = datetime.now(ZoneInfo('America/Sao_Paulo')).date()
     events = []
     for name, start, end, url in EVENTS:
         status = "upcoming" if today < start else "active" if today <= end else "ended"
