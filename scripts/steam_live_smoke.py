@@ -36,7 +36,9 @@ async def main():
                         break
                     chain.append((node.name, node.get("class"), node.get("href")))
                     node = node.parent
-                diagnostics.append(f"APP ANCHOR: href={anchor.get('href')} chain={chain} text={anchor.get_text(' ', strip=True)[:180]}")
+                images = [(img.get("alt"), img.get("src"), img.get("data-src")) for img in anchor.select("img")[:3]]
+                diagnostics.append(f"APP ANCHOR: href={anchor.get('href')} chain={chain} text={anchor.get_text(' ', strip=True)[:180]} images={images}")
+                diagnostics.append(f"APP CARD HTML: {str(anchor.parent.parent)[:1800]}")
             for node in soup.select(".discount_pct")[:3]:
                 parent = node
                 for _ in range(3):
