@@ -95,6 +95,13 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - O estado do scanner é mantido em memória e reinicia junto com o processo; os contadores não são um histórico persistente de execuções.
 - O endpoint exige autenticação da sessão do dashboard. O health check do banco executa somente `SELECT 1`.
 
+### Logs operacionais
+- Acesse `/operations` ou use o link **Logs** no dashboard para consultar eventos persistidos no PostgreSQL.
+- O histórico registra início e conclusão de ciclos do scanner, falhas gerais de ciclo, falhas nas consultas da Steam e conexão/desconexão do Discord.
+- A API autenticada `GET /api/operations/events` retorna até 200 eventos recentes; a página permite filtrar por nível e origem.
+- Os registros guardam mensagens-resumo controladas pelo aplicativo, não exceções brutas, tokens, URLs de conexão ou credenciais.
+- Os eventos começam a ser coletados após a implantação desta versão; não existe preenchimento retroativo. Se o PostgreSQL estiver indisponível, novos eventos não poderão ser persistidos durante a falha.
+
 ## Administração multi-servidor
 - Acesse `/servers` no dashboard para visualizar os servidores que configuraram `/configurar_canal`, seus canais, estado das notificações, jogos monitorados, alertas de preço e volume de mensagens enviadas.
 - O painel permite pausar ou retomar as notificações gerais de cada servidor individualmente. Essa ação equivale a `/pausar_alertas` e `/retomar_alertas` e não altera as preferências dos outros servidores.
