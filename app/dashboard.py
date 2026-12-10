@@ -1,83 +1,214 @@
-from fastapi import APIRouter, Request, Form
+from datetime import timezone
 from html import escape
-from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request, Form, Query
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from sqlalchemy import select, func, desc, asc
 from starlette.status import HTTP_303_SEE_OTHER
+
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game
-from app.repository import latest_offers, stats
+from app.models import Game, Offer, PriceObservation, Notification, GuildNotification
+from app.repository import stats
 
 router = APIRouter()
 
-def money(cents):
-    return f"R$ {cents / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-def page(title, body):
-    return f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{title} - Steam Deals Bot</title><style>
-    :root{{--bg:#0b1220;--panel:#111c2e;--muted:#91a4bd;--text:#eef5ff;--accent:#66c0f4;--green:#75d69c}}
-    *{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(circle at top,#162b45,var(--bg) 48%);color:var(--text);font:15px Inter,system-ui,Arial}}
-    .wrap{{max-width:1120px;margin:38px auto;padding:0 18px}}.nav{{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}}
-    .brand{{font-weight:800;font-size:22px}}.brand span{{color:var(--accent)}}.panel,.stat,.offer{{background:rgba(17,28,46,.94);border:1px solid #263a54;border-radius:16px;padding:18px;box-shadow:0 12px 35px #0003}}
-    .stats{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 24px}}.stat small{{color:var(--muted)}}.stat strong{{display:block;font-size:30px;margin-top:8px}}
-    .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}}.offer{{display:flex;gap:14px;min-height:126px}}
-    .offer img{{width:112px;height:66px;object-fit:cover;border-radius:9px;background:#223}}.offer h3{{font-size:15px;margin:0 0 7px}}.muted{{color:var(--muted);font-size:13px}}
-    .price{{color:var(--green);font-size:20px;font-weight:800;margin-top:7px}}.tag{{display:inline-block;background:#173e35;color:#8ff0bd;border-radius:99px;padding:4px 8px;font-size:11px;font-weight:700}}
-    a{{color:var(--accent);text-decoration:none}}a:hover{{text-decoration:underline}}input,button{{padding:12px;border-radius:9px;border:1px solid #38506d;background:#0b1728;color:var(--text)}}
-    button{{background:#17628c;border:0;font-weight:700;cursor:pointer}}.login{{max-width:420px;margin:12vh auto}}.row{{display:flex;gap:8px;align-items:center;flex-wrap:wrap}}
-    @media(max-width:650px){{.stats{{grid-template-columns:1fr}}.nav{{align-items:flex-start;gap:10px;flex-direction:column}}}}
-    </style></head><body><div class="wrap"><div class="nav"><div class="brand">🎮 Steam <span>Deals</span> Bot</div><div class="muted">Steam Brasil · Painel administrativo</div></div>{body}</div></body></html>"""
+def money(cents):
+    return f"R$ {int(cents or 0) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
 
 def auth(request):
     return request.session.get("authenticated") is True
 
+
+def shell(title, body):
+    return f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101820">
+<title>{escape(title)} · Steam Deals</title>
+<style>
+:root{{--bg:#101820;--panel:#182630;--panel2:#1d303d;--line:#2c4351;--text:#e8f0f5;--muted:#91a6b3;--blue:#66c0f4;--green:#9bdc5b;--red:#ff7272}}
+*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(ellipse at 50% -20%,#24465b 0,transparent 48%),var(--bg);color:var(--text);font:14px Inter,system-ui,Segoe UI,Arial}}
+a{{color:var(--blue);text-decoration:none}}a:hover{{text-decoration:underline}}
+.layout{{max-width:1440px;margin:auto;padding:26px 28px 60px}}header{{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px;gap:18px}}
+.brand{{font-size:21px;font-weight:850;letter-spacing:-.5px}}.brand b{{color:var(--blue)}}.sub{{color:var(--muted);font-size:12px;margin-top:4px}}
+.nav{{display:flex;gap:8px;flex-wrap:wrap}}.nav a,.btn{{padding:9px 13px;border:1px solid var(--line);border-radius:9px;color:var(--text);background:#182630}}
+.nav a.active,.btn.primary{{background:#1b5878;border-color:#287ba4}}h1{{font-size:27px;margin:0 0 5px;letter-spacing:-.7px}}h2{{font-size:18px;margin:0 0 16px}}.muted{{color:var(--muted)}}
+.stats{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0}}.panel,.stat{{background:linear-gradient(145deg,#1b2b36,#17242e);border:1px solid var(--line);border-radius:13px;padding:17px}}
+.stat small{{color:var(--muted)}}.stat strong{{display:block;font-size:27px;margin-top:8px;letter-spacing:-.7px}}
+.section-head{{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:28px 0 14px}}
+.filters{{display:flex;gap:9px;flex-wrap:wrap;margin:15px 0}}input,select{{background:#101c25;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px;min-width:110px}}
+input[type=search]{{min-width:220px;flex:1}}button{{cursor:pointer}}.btn{{cursor:pointer}}
+.table-wrap{{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#172630}}
+table{{width:100%;border-collapse:collapse;min-width:720px}}th,td{{padding:12px 14px;text-align:left;border-bottom:1px solid #2a3d49}}th{{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.7px;background:#1b2d38}}tr:last-child td{{border-bottom:0}}
+.game{{display:flex;align-items:center;gap:12px;min-width:240px}}.game img{{width:92px;height:43px;object-fit:cover;border-radius:5px;background:#253946}}.game-name{{font-weight:700;color:var(--text)}}.discount{{color:var(--green);font-weight:800}}.price{{font-size:16px;font-weight:800}}.old{{color:var(--muted);text-decoration:line-through;font-size:12px}}.empty{{padding:30px;text-align:center;color:var(--muted)}}
+.grid2{{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}}.history-list{{display:grid;gap:8px}}.history-row{{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:9px 0}}
+.login{{max-width:420px;margin:12vh auto}}.login input{{width:100%}}.foot{{color:var(--muted);font-size:12px;margin-top:24px}}
+@media(max-width:850px){{.stats{{grid-template-columns:repeat(2,1fr)}}.grid2{{grid-template-columns:1fr}}}}
+@media(max-width:560px){{.layout{{padding:18px 13px 40px}}header{{align-items:flex-start;flex-direction:column}}.stats{{gap:8px}}.stat{{padding:13px}}.stat strong{{font-size:22px}}h1{{font-size:23px}}}}
+</style></head><body><main class="layout">{body}</main></body></html>"""
+
+
+def header(active="overview"):
+    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/games", "Jogos", "games")]
+    nav = "".join(f'<a class="{"active" if key == active else ""}" href="{url}">{label}</a>' for url, label, key in links)
+    return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<a href="/logout">Sair</a></nav></header>'
+
+
+def login_html(message=""):
+    return shell("Login", f'<section class="panel login"><div class="brand">🎮 STEAM <b>DEALS</b></div><h1 style="margin-top:24px">Entrar no painel</h1><p class="muted">Acesso administrativo do bot.</p>{message}<form method="post" action="/login"><p><input name="username" placeholder="Usuário" required></p><p><input name="password" type="password" placeholder="Senha" required></p><button class="btn primary" style="width:100%">Entrar</button></form></section>')
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    if auth(request): return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-    return HTMLResponse(page("Login", """<div class="panel login"><h2>Entrar no painel</h2><p class="muted">Administração do Steam Deals Bot</p>
-    <form method="post" action="/login"><p><input name="username" placeholder="Usuário" required style="width:100%"></p>
-    <p><input name="password" type="password" placeholder="Senha" required style="width:100%"></p><button style="width:100%">Entrar</button></form></div>"""))
+    if auth(request):
+        return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
+    return HTMLResponse(login_html())
+
 
 @router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
     if username == settings.dashboard_username and password == settings.dashboard_password:
         request.session["authenticated"] = True
         return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-    return HTMLResponse(page("Login", '<div class="panel login"><h2>Credenciais inválidas</h2><a href="/login">Tentar novamente</a></div>'), status_code=401)
+    return HTMLResponse(login_html('<p style="color:#ff7272">Credenciais inválidas.</p>'), status_code=401)
+
 
 @router.get("/logout")
 async def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
 
+
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    if not auth(request): return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
-    async with SessionLocal() as s:
-        summary = await stats(s)
-        rows = await latest_offers(s, 40)
-    cards = []
-    for offer, game in rows:
-        cards.append(f"""<div class="offer"><img src="{game.header_image or ''}" alt=""><div>
-        <h3><a href="{game.store_url}" target="_blank" rel="noopener">{escape(game.name)}</a></h3><span class="tag">{offer.discount_percent}% OFF</span>
-        <div class="price">{money(offer.final_cents)}</div><div class="muted">Antes: {money(offer.original_cents)} · {offer.observed_at:%d/%m/%Y %H:%M}</div></div></div>""")
-    body = f"""<div class="row" style="justify-content:space-between"><h1>Visão geral</h1><span><a href="/games">Jogos</a> · <a href="/logout">Sair</a></span></div>
-    <div class="stats"><div class="stat"><small>Jogos catalogados</small><strong>{summary['games']}</strong></div>
-    <div class="stat"><small>Ofertas registradas</small><strong>{summary['offers']}</strong></div>
-    <div class="stat"><small>Notificações enviadas</small><strong>{summary['notifications']}</strong></div></div>
-    <h2>Ofertas observadas recentemente</h2><div class="grid">{''.join(cards) or '<div class="panel">Nenhuma oferta registrada ainda. Aguarde o primeiro ciclo.</div>'}</div>
-    <p class="muted" style="margin-top:24px">Histórico e menores preços são baseados nas observações desde a instalação.</p>"""
-    return HTMLResponse(page("Dashboard", body))
+    if not auth(request):
+        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    body = header() + """
+<section><h1>Visão geral</h1><div class="muted">Acompanhe as ofertas que o scanner registrou na Steam.</div></section>
+<div class="stats" id="stats"><div class="stat"><small>Jogos catalogados</small><strong>—</strong></div><div class="stat"><small>Observações de ofertas</small><strong>—</strong></div><div class="stat"><small>Alertas enviados</small><strong>—</strong></div><div class="stat"><small>Ofertas com desconto</small><strong>—</strong></div></div>
+<div class="section-head"><div><h2>Ofertas recentes</h2><div class="muted">Últimos preços identificados pelo monitoramento</div></div><a class="btn" href="/offers">Ver todas as ofertas →</a></div>
+<div class="table-wrap"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Observado em</th></tr></thead><tbody id="recent"><tr><td colspan="5" class="empty">Carregando ofertas…</td></tr></tbody></table></div>
+<div class="foot">Os dados de histórico representam observações feitas pelo bot desde sua instalação, não o histórico completo da Steam.</div>
+<script>
+const fmt=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function row(x){return '<tr><td><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div></div></div></td><td class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td class="price">'+fmt(x.final_cents)+'</td><td><span class="old">'+fmt(x.original_cents)+'</span></td><td class="muted">'+esc(x.observed_at)+'</td></tr>'}
+Promise.all([fetch('/api/summary'),fetch('/api/offers?limit=12')]).then(async r=>[await r[0].json(),await r[1].json()]).then(([s,o])=>{
+document.querySelector('#stats').innerHTML=[['Jogos catalogados',s.games],['Observações de ofertas',s.offers],['Alertas enviados',s.notifications],['Ofertas com desconto',s.discounted]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+Number(x[1]).toLocaleString('pt-BR')+'</strong></div>').join('');
+document.querySelector('#recent').innerHTML=o.items.length?o.items.map(row).join(''):'<tr><td colspan="5" class="empty">Nenhuma oferta registrada ainda.</td></tr>';
+}).catch(()=>document.querySelector('#recent').innerHTML='<tr><td colspan="5" class="empty">Não foi possível carregar os dados.</td></tr>');
+</script>"""
+    return HTMLResponse(shell("Visão geral", body))
+
+
+@router.get("/offers", response_class=HTMLResponse)
+async def offers_page(request: Request):
+    if not auth(request):
+        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    body = header("offers") + """
+<section><h1>Explorar ofertas</h1><div class="muted">Filtre o que o monitoramento já encontrou.</div></section>
+<div class="filters"><input id="q" type="search" placeholder="Buscar jogo pelo nome ou AppID"><input id="min_discount" type="number" min="0" max="100" placeholder="Desconto mín. %"><input id="max_price" type="number" min="0" step=".01" placeholder="Preço máx. R$"><select id="kind"><option value="all">Todos</option><option value="discount">Com desconto</option><option value="free">Gratuitos</option></select><select id="sort"><option value="recent">Mais recentes</option><option value="discount">Maior desconto</option><option value="price">Menor preço</option></select><button class="btn primary" id="apply">Filtrar</button></div>
+<div class="muted" id="count"></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Observado em</th></tr></thead><tbody id="results"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div>
+<div class="foot">A listagem exibe registros observados pelo bot; a cobertura não representa necessariamente todo o catálogo da Steam.</div>
+<script>
+const fmt=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function row(x){return '<tr><td><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div></div></div></td><td class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td class="price">'+fmt(x.final_cents)+'</td><td><span class="old">'+fmt(x.original_cents)+'</span></td><td class="muted">'+esc(x.observed_at)+'</td></tr>'}
+async function load(){const p=new URLSearchParams();p.set('limit','100');p.set('sort',document.querySelector('#sort').value);p.set('q',document.querySelector('#q').value);p.set('min_discount',document.querySelector('#min_discount').value);p.set('max_price',document.querySelector('#max_price').value);p.set('kind',document.querySelector('#kind').value);const r=await fetch('/api/offers?'+p);if(!r.ok)throw new Error();const d=await r.json();document.querySelector('#count').textContent=d.total+' registros encontrados (máximo de 100 exibidos)';document.querySelector('#results').innerHTML=d.items.length?d.items.map(row).join(''):'<tr><td colspan="5" class="empty">Nenhum resultado com esses filtros.</td></tr>'}
+document.querySelector('#apply').addEventListener('click',()=>load().catch(()=>{}));document.querySelector('#q').addEventListener('keydown',e=>{if(e.key==='Enter')load().catch(()=>{})});load().catch(()=>document.querySelector('#results').innerHTML='<tr><td colspan="5" class="empty">Erro ao carregar ofertas.</td></tr>');
+</script>"""
+    return HTMLResponse(shell("Ofertas", body))
+
 
 @router.get("/games", response_class=HTMLResponse)
-async def games(request: Request):
-    if not auth(request): return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
-    async with SessionLocal() as s:
-        result = await s.execute(select(Game).order_by(Game.name).limit(300))
-        rows = result.scalars().all()
-    lis = "".join(f'<li><a href="{g.store_url}" target="_blank" rel="noopener">{escape(g.name)}</a> <span class="muted">({g.app_id})</span></li>' for g in rows)
-    return HTMLResponse(page("Jogos", f'<div class="row"><h1>Jogos catalogados</h1><a href="/">Voltar</a></div><div class="panel"><ol>{lis}</ol></div>'))
+async def games_page(request: Request):
+    if not auth(request):
+        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    async with SessionLocal() as session:
+        total = await session.scalar(select(func.count(Game.app_id))) or 0
+        result = await session.execute(select(Game).order_by(Game.name).limit(300))
+        games = result.scalars().all()
+    rows = "".join(f'<tr><td><a href="{escape(g.store_url)}" target="_blank" rel="noopener">{escape(g.name)}</a></td><td class="muted">{g.app_id}</td></tr>' for g in games)
+    body = header("games") + f'<h1>Jogos catalogados</h1><p class="muted">{total} jogos no banco · exibindo até 300</p><div class="table-wrap"><table><thead><tr><th>Nome</th><th>AppID</th></tr></thead><tbody>{rows or "<tr><td colspan=2 class=empty>Nenhum jogo catalogado.</td></tr>"}</tbody></table></div>'
+    return HTMLResponse(shell("Jogos", body))
+
+
+@router.get("/api/summary")
+async def api_summary(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        data = await stats(session)
+        discounted = await session.scalar(select(func.count(Offer.id)).where(Offer.discount_percent > 0)) or 0
+    return {"games": data["games"], "offers": data["offers"], "notifications": data["notifications"], "discounted": discounted}
+
+
+@router.get("/api/offers")
+async def api_offers(
+    request: Request,
+    q: str = "",
+    min_discount: int = Query(default=0, ge=0, le=100),
+    max_price: float | None = Query(default=None, ge=0),
+    kind: str = "all",
+    sort: str = "recent",
+    limit: int = Query(default=40, ge=1, le=100),
+):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        query = select(Offer, Game).join(Game, Game.app_id == Offer.app_id)
+        if q.strip():
+            term = f"%{q.strip()[:100]}%"
+            if q.strip().isdigit():
+                query = query.where((Game.name.ilike(term)) | (Game.app_id == int(q.strip())))
+            else:
+                query = query.where(Game.name.ilike(term))
+        if min_discount:
+            query = query.where(Offer.discount_percent >= min_discount)
+        if max_price is not None:
+            query = query.where(Offer.final_cents <= int(max_price * 100))
+        if kind == "discount":
+            query = query.where(Offer.discount_percent > 0)
+        elif kind == "free":
+            query = query.where(Offer.is_free.is_(True))
+        order = desc(Offer.discount_percent) if sort == "discount" else asc(Offer.final_cents) if sort == "price" else desc(Offer.observed_at)
+        count_query = select(func.count()).select_from(query.subquery())
+        total = await session.scalar(count_query) or 0
+        result = await session.execute(query.order_by(order, desc(Offer.observed_at)).limit(limit))
+        rows = result.all()
+    items = []
+    for offer, game in rows:
+        observed = offer.observed_at
+        if observed and observed.tzinfo is not None:
+            observed = observed.astimezone(timezone.utc)
+        items.append({
+            "app_id": int(game.app_id), "name": game.name, "image": game.header_image,
+            "url": game.store_url, "discount": offer.discount_percent,
+            "final_cents": offer.final_cents, "original_cents": offer.original_cents,
+            "is_free": offer.is_free, "is_historical_low": offer.is_historical_low,
+            "observed_at": observed.strftime("%d/%m/%Y %H:%M UTC") if observed else "",
+        })
+    return {"total": total, "items": items}
+
+
+@router.get("/api/history/{app_id}")
+async def api_history(request: Request, app_id: int):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        result = await session.execute(
+            select(PriceObservation).where(PriceObservation.app_id == app_id)
+            .order_by(PriceObservation.observed_at.asc()).limit(500)
+        )
+        observations = result.scalars().all()
+    return {"app_id": app_id, "observations": [
+        {"final_cents": x.final_cents, "original_cents": x.original_cents,
+         "observed_at": x.observed_at.isoformat() if x.observed_at else None}
+        for x in observations
+    ]}
+
 
 @router.get("/health")
 async def health():
