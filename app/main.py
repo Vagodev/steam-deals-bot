@@ -13,6 +13,7 @@ from app.price_alerts import router as price_alerts_router
 from app.insights import router as insights_router
 from app.watchlist import router as watchlist_router
 from app.watch_notifications import router as watch_notifications_router
+from app.health import router as health_router
 from app.discord_bot import bot
 from app.scanner import scanner_loop
 
@@ -49,3 +50,4 @@ app.include_router(price_alerts_router)
 app.include_router(insights_router)
 app.include_router(watchlist_router)
 app.include_router(watch_notifications_router)
+app.include_router(health_router)
