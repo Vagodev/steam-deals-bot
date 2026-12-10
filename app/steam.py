@@ -69,17 +69,18 @@ class SteamClient:
             }
             response = await self.client.get(endpoint, params=params)
             response.raise_for_status()
-            html = response.text
             try:
                 payload = response.json()
-                html = payload.get("results_html") or payload.get("html") or html
-                if not isinstance(html, str):
-                    html = response.text
-            except ValueError:
-                pass
+            except (ValueError, TypeError):
+                payload = {}
+            # Steam's content-hub endpoint returns JSON with results_html.
+            # Keep a text fallback for proxy/error pages, but never assume it is HTML.
+            html = payload.get("results_html") or payload.get("html") or payload.get("items_html")
+            if not isinstance(html, str):
+                html = getattr(response, "text", "") or ""
 
             soup = BeautifulSoup(html, "html.parser")
-            cards = soup.select("a.search_result_row, a.tab_item, [data-ds-appid]")
+            cards = soup.select("a.tab_item, a.search_result_row, [data-ds-appid]")
             page_items = 0
             seen_on_page = set()
             for card in cards:
@@ -110,7 +111,10 @@ class SteamClient:
                             return None
                         return int(raw.replace(".", "").replace(",", ""))
 
-                    final_price = cents(".discount_final_price, .search_price", ("data-price-final", "data-final-price"))
+                    # Steam tab_item markup keeps final and original prices in
+                    # separate nodes; do not parse the .search_price wrapper,
+                    # which can contain both amounts concatenated together.
+                    final_price = cents(".tab_item_discount .discount_final_price, .discount_final_price", ("data-price-final", "data-final-price"))
                     original_price = cents(".discount_original_price", ("data-price-initial", "data-original-price"))
                     discount_node = card.select_one(".discount_pct")
                     match = re.search(r"(\d+)\s*%", discount_node.get_text(" ", strip=True)) if discount_node else None
