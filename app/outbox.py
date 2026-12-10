@@ -263,6 +263,33 @@ def diagnose_outbox_guild(error_counts, pending=0, dead=0):
             "recommendation": "Acompanhe a próxima tentativa automática; se voltar a ocorrer, verifique o estado do Discord e do canal."}
 
 
+def diagnose_discord_connection(token_configured, is_ready, latency_seconds=None, guild_count=0):
+    """Snapshot da conexão global; separado dos diagnósticos de falha por servidor."""
+    if not token_configured:
+        return {
+            "status": "disabled",
+            "label": "Integração Discord desativada",
+            "detail": "DISCORD_TOKEN não está configurado neste processo.",
+            "latency_ms": None,
+            "guild_count": 0,
+        }
+    if not is_ready:
+        return {
+            "status": "disconnected",
+            "label": "Bot desconectado ou conectando",
+            "detail": "O cliente Discord não está pronto. Falhas simultâneas em vários destinos podem ter origem nesta indisponibilidade global.",
+            "latency_ms": None,
+            "guild_count": 0,
+        }
+    return {
+        "status": "online",
+        "label": "Bot conectado",
+        "detail": "Conexão global ativa. Isso não confirma permissões individuais em cada canal.",
+        "latency_ms": round(float(latency_seconds) * 1000, 2) if latency_seconds is not None else None,
+        "guild_count": max(0, int(guild_count or 0)),
+    }
+
+
 async def _resolve_channel(channel_id):
     channel = bot.get_channel(channel_id)
     if channel is None:
