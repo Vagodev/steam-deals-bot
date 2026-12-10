@@ -108,13 +108,16 @@ class SteamClient:
                 if not entry.get("success"):
                     continue
                 data = entry.get("data", {})
-                groups = data.get("package_groups") or {}
-                subs = groups.get("subs", []) if isinstance(groups, dict) else []
+                groups = data.get("package_groups") or []
+                group_list = [groups] if isinstance(groups, dict) else groups
                 options = [
-                    option for package in subs if isinstance(package, dict)
-                    for option in package.get("subs", [package]) if isinstance(option, dict)
+                    option for group in group_list if isinstance(group, dict)
+                    for option in group.get("subs", []) if isinstance(option, dict)
                 ]
-                package_text = " ".join(str(option.get("option_text", "")) for option in options).lower()
+                package_text = " ".join(
+                    [str(group.get("title", "")) for group in group_list if isinstance(group, dict)]
+                    + [str(option.get("option_text", "")) for option in options]
+                ).lower()
                 free_weekend = data.get("free_weekend")
                 if isinstance(free_weekend, dict):
                     free_weekend = free_weekend.get("end_date") or free_weekend.get("text") or True
@@ -127,8 +130,11 @@ class SteamClient:
                             ends_at = datetime.fromtimestamp(int(raw_end), timezone.utc)
                         except (TypeError, ValueError, OSError):
                             pass
-                elif "limited free promotional package" in package_text and any(
-                    bool(option.get("is_free_license")) for option in options
+                elif any(
+                    "limited free promotional package" in str(option.get("option_text", "")).lower()
+                    and bool(option.get("is_free_license"))
+                    and int(option.get("price_in_cents_with_discount", 0) or 0) == 0
+                    for option in options
                 ):
                     kind, ends_at = "free_to_keep", None
                 else:
