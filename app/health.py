@@ -87,7 +87,7 @@ async def operational_events_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/login", status_code=303)
     from app.dashboard import shell, header
-    body = header("health") + """
+    body = header("operations") + """
 <section><h1>Logs operacionais</h1><div class="muted">Histórico persistente de eventos do scanner e da conexão Discord.</div></section>
 <div class="filters"><select id="severity"><option value="">Todos os níveis</option><option value="error">Erros</option><option value="warning">Avisos</option><option value="info">Informações</option></select><select id="source"><option value="">Todas as origens</option><option value="scanner">Scanner</option><option value="discord">Discord</option><option value="steam">Steam</option><option value="database">Banco de dados</option></select><button class="btn primary" id="refresh">Atualizar</button></div>
 <div class="muted" id="event-count">Carregando eventos…</div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Data/hora</th><th>Nível</th><th>Origem</th><th>Evento</th><th>Descrição</th></tr></thead><tbody id="events"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div>
@@ -158,7 +158,7 @@ async def health_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/login", status_code=303)
     body = """
-<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav"><a href="/">Visão geral</a><a href="/servers">Servidores</a><a class="active" href="/health">Saúde do sistema</a><a href="/logout">Sair</a></nav></header>
+<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav"><a href="/">Visão geral</a><a href="/servers">Servidores</a><a href="/health">Saúde do sistema</a><a href="/operations">Logs operacionais</a><a href="/logout">Sair</a></nav></header>
 <section><h1>Saúde do sistema</h1><div class="muted">Estado operacional do Discord, scanner da Steam e PostgreSQL.</div></section>
 <div class="stats" id="health-summary"><div class="stat"><small>Sistema</small><strong>—</strong></div><div class="stat"><small>Discord</small><strong>—</strong></div><div class="stat"><small>Scanner</small><strong>—</strong></div><div class="stat"><small>Banco de dados</small><strong>—</strong></div></div>
 <div class="grid2">
