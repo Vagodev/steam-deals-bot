@@ -82,7 +82,7 @@ Somente pessoas com a permissão **Gerenciar servidor** podem iniciar, pausar ou
 4. Para interromper temporariamente, execute `/pausar`.
 5. Para voltar a receber, execute `/retomar`.
 
-O canal escolhido fica salvo no banco de dados. Não é necessário executar `/iniciar` novamente apenas para retomar as mensagens.
+O canal escolhido fica salvo no banco de dados. Não é necessário executar `/iniciar` novamente apenas para retomar as mensagens. Itens que já estavam na fila permanecem aguardando durante a pausa e voltam a ser elegíveis quando o serviço é retomado.
 
 ## Coleta de promoções
 
