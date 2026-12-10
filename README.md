@@ -159,3 +159,11 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - As preferências de variação, filtros de promoção, pausa do servidor e canal configurado continuam sendo respeitados. Itens pendentes usam o canal atual do servidor quando forem entregues.
 - A compatibilidade com o canal global legado `DISCORD_CHANNEL_ID` permanece no caminho de envio anterior; a fila cobre as entregas configuradas por servidor.
 - O worker continua com tentativas posteriores para falhas transitórias. Como o Discord não oferece idempotência de envio, uma queda após aceitar a mensagem e antes da confirmação no banco ainda pode ocasionar duplicata.
+
+
+### Outbox para o canal global legado
+- O canal definido em `DISCORD_CHANNEL_ID` também grava a intenção de promoção na `discord_outbox` dentro da transação do scanner.
+- A fila mantém o AppID e a chave da oferta para deduplicação, e atualiza o registro legado `notifications` com o ID da mensagem após o envio.
+- O destino legado é identificado internamente por `guild_id=0`; ele não depende de uma configuração `guild_configs`, pois é um canal configurado por variável de ambiente.
+- O envio legado não exige que o bot esteja conectado no momento da coleta: a mensagem permanece pendente até uma tentativa posterior.
+- A entrega continua sujeita à limitação de idempotência do Discord descrita acima.
