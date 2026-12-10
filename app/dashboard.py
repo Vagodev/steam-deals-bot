@@ -112,8 +112,8 @@ async def login(request: Request, username: str = Form(...), password: str = For
             login_html('<p style="color:#ff7272">Muitas tentativas. Aguarde antes de tentar novamente.</p>'),
             status_code=429, headers={"Retry-After": str(retry_after)},
         )
-    valid_username = hmac.compare_digest(username, settings.dashboard_username)
-    valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password, settings.dashboard_password)
+    valid_username = hmac.compare_digest(username.encode("utf-8"), settings.dashboard_username.encode("utf-8"))
+    valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password.encode("utf-8"), settings.dashboard_password.encode("utf-8"))
     if valid_username and valid_password:
         clear_login_failures(client_key)
         request.session.clear()
