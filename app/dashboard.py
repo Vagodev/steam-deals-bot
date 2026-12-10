@@ -12,9 +12,9 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
+from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, ChannelPermissionCheck, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
-from app.outbox import diagnose_outbox_guild, diagnose_discord_connection, diagnose_channel_permissions
+from app.outbox import diagnose_outbox_guild, diagnose_discord_connection, diagnose_channel_permissions, summarize_channel_permission_history
 from app.discord_bot import bot
 
 router = APIRouter()
@@ -331,8 +331,20 @@ document.querySelector('#server-list').addEventListener('click',async e=>{
  b.disabled=true;
  try{const r=await fetch('/api/servers/'+b.dataset.guild+'/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:b.dataset.enabled!=='1'})});if(!r.ok)throw Error();await load()}catch(_){showError()}finally{b.disabled=false}
 });
+async function loadChannelPermissionHistory(){
+ const target=document.querySelector('#channel-permission-history');
+ const response=await fetch('/api/outbox/channel-permission-history');
+ if(!response.ok)throw Error();
+ const data=await response.json();
+ target.innerHTML=data.incidents.length?data.incidents.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>Servidor '+esc(x.guild_id)+' · Canal '+esc(x.channel_id)+'</strong><strong>'+(x.status==='ongoing'?'Indisponibilidade em andamento':'Recuperado')+'</strong></div><div class="muted" style="margin-top:6px">Início observado: '+date(x.started_at)+' · '+(x.ended_at?'Recuperação observada: '+date(x.ended_at):'Ainda sem recuperação registrada')+'</div><div>Duração observada: '+esc(formatDuration(x.duration_seconds))+'</div><div class="muted">Último estado: '+esc(x.last_failure_status||'')+(x.missing_permissions?' · Permissões: '+esc(x.missing_permissions):'')+'</div></div>').join(''):'<div class="empty">Nenhum incidente registrado. O histórico será formado após as verificações manuais.</div>';
+}
+function formatDuration(seconds){
+ const s=Math.max(0,Number(seconds)||0),days=Math.floor(s/86400),hours=Math.floor(s%86400/3600),minutes=Math.floor(s%3600/60);
+ return (days?days+'d ':'')+(hours?hours+'h ':'')+minutes+'min';
+}
 function showError(){document.querySelector('#server-list').innerHTML='<div class="panel empty">Não foi possível carregar ou atualizar os servidores. Tente novamente.</div>'}
 load().catch(showError);
+loadChannelPermissionHistory().catch(()=>{});
 </script>"""
     return HTMLResponse(shell("Servidores", body))
 
@@ -420,7 +432,8 @@ async def outbox_page(request: Request):
 <div class="stats" id="outbox-stats"><div class="stat"><small>Pendentes</small><strong>—</strong></div><div class="stat"><small>Enviadas</small><strong>—</strong></div><div class="stat"><small>Problemáticas</small><strong>—</strong></div><div class="stat"><small>Máximo de tentativas</small><strong>8</strong></div></div>
 <section><h2>Desempenho dos últimos 30 dias</h2><div class="muted" id="delivery-window">Métricas das tentativas concluídas.</div><div class="table-wrap"><table><thead><tr><th>Servidor</th><th>Tentativas</th><th>Entregues</th><th>Falhas</th><th>Sucesso</th><th>Tempo médio</th></tr></thead><tbody id="guild-metrics"><tr><td colspan="6" class="empty">Carregando métricas…</td></tr></tbody></table></div></section>
 <section><h2>Conectividade global do Discord</h2><div id="discord-connection" class="panel">Verificando conexão…</div></section>
-<section><div class="section-head"><div><h2>Verificação ao vivo de permissões por canal</h2><div class="muted">Consulta somente leitura: Visualizar canal, Enviar mensagens e Incorporar links. Não altera permissões.</div></div><button class="btn" id="check-permissions">Verificar canais agora</button></div><div id="channel-permissions" class="history-list"><div class="empty">Clique em “Verificar canais agora” para iniciar a verificação.</div></div></section>\n<section><div class="section-head"><div><h2>Diagnóstico por servidor</h2><div class="muted">Sinais inferidos das falhas registradas nos últimos 30 dias; não é uma verificação ao vivo das permissões.</div></div></div><div id="outbox-diagnostics" class="history-list"><div class="empty">Carregando diagnósticos…</div></div></section>
+<section><div class="section-head"><div><h2>Verificação ao vivo de permissões por canal</h2><div class="muted">Consulta somente leitura: Visualizar canal, Enviar mensagens e Incorporar links. Não altera permissões.</div></div><button class="btn" id="check-permissions">Verificar canais agora</button></div><div id="channel-permissions" class="history-list"><div class="empty">Clique em “Verificar canais agora” para iniciar a verificação.</div></div></section>
+<section><h2>Histórico de disponibilidade dos canais</h2><div class="muted">Incidentes delimitados pela primeira verificação com falha e pela primeira verificação posterior bem-sucedida. Duração estimada entre verificações, não contínua.</div><div id="channel-permission-history" class="history-list"><div class="empty">Execute uma verificação para começar a formar o histórico.</div></div></section>\n<section><div class="section-head"><div><h2>Diagnóstico por servidor</h2><div class="muted">Sinais inferidos das falhas registradas nos últimos 30 dias; não é uma verificação ao vivo das permissões.</div></div></div><div id="outbox-diagnostics" class="history-list"><div class="empty">Carregando diagnósticos…</div></div></section>
 <div class="section-head"><div><h2>Mensagens recentes</h2><div class="muted">Falhas exibem apenas a classe do erro; nenhum conteúdo sensível é mostrado.</div></div><button class="btn" id="refresh">Atualizar</button></div>
 <div class="table-wrap"><table><thead><tr><th>Mensagem</th><th>Destino</th><th>Status</th><th>Tentativas</th><th>Última falha</th><th>Próxima tentativa</th><th>Ação</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="7" class="empty">Carregando…</td></tr></tbody></table></div>
 <div class="foot">Backoff exponencial a partir de 1 minuto, com teto de 6 horas e jitter. Erros permanentes ou 8 tentativas sem sucesso são movidos para Problemáticas. Reprocessar uma mensagem reinicia o contador.</div>
@@ -455,6 +468,7 @@ async function checkChannelPermissions(){
   const response=await fetch('/api/outbox/channel-permissions');
   if(!response.ok)throw Error();
   const data=await response.json();
+   await loadChannelPermissionHistory();
   target.innerHTML='<div class="muted">'+esc(data.checked_at?new Date(data.checked_at).toLocaleString('pt-BR'):'')+' · '+esc(data.checked)+' canais verificados</div>'+
    (data.results.length?data.results.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>Servidor '+esc(x.guild_id)+'</strong><strong>'+esc(x.label)+'</strong></div><div class="muted" style="margin:6px 0">Canal '+esc(x.channel_id)+' · '+esc(x.channel_name||'')+'</div><div>'+esc(x.detail||'')+'</div><div class="muted" style="margin-top:6px">'+(x.missing?.length?'Permissões ausentes: '+esc(x.missing.join(', ')):'Permissões necessárias disponíveis')+'</div></div>').join(''):'<div class="empty">Nenhum servidor configurado para verificação.</div>');
  }catch(_){target.innerHTML='<div class="empty">Não foi possível verificar os canais. Confirme se o bot está conectado e tente novamente.</div>'}
@@ -666,11 +680,43 @@ async def api_outbox_channel_permissions(request: Request):
             })
         results.append(item)
 
+    checked_at = datetime.now(timezone.utc)
+    async with SessionLocal() as session:
+        for item in results:
+            if item.get("guild_id") is None or item.get("channel_id") is None:
+                continue
+            session.add(ChannelPermissionCheck(
+                guild_id=item["guild_id"], channel_id=item["channel_id"],
+                channel_name=item.get("channel_name"), status=item["status"],
+                missing_permissions=", ".join(item.get("missing", [])),
+                checked_at=checked_at,
+            ))
+        await session.commit()
     return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked_at": checked_at.isoformat(),
         "checked": len(results),
         "results": results,
     }
+
+
+@router.get("/api/outbox/channel-permission-history")
+async def api_outbox_channel_permission_history(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    from datetime import datetime, timezone
+    async with SessionLocal() as session:
+        rows = (await session.execute(
+            select(ChannelPermissionCheck)
+            .order_by(ChannelPermissionCheck.checked_at.desc(), ChannelPermissionCheck.id.desc())
+            .limit(5000)
+        )).scalars().all()
+    records = [{
+        "guild_id": row.guild_id, "channel_id": row.channel_id,
+        "status": row.status, "checked_at": row.checked_at,
+        "missing_permissions": row.missing_permissions,
+    } for row in rows]
+    incidents = summarize_channel_permission_history(records, datetime.now(timezone.utc))
+    return {"incidents": incidents[:100], "snapshots": len(records)}
 
 
 @router.post("/api/outbox/{outbox_id}/retry")
