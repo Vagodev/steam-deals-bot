@@ -88,6 +88,12 @@ Os alertas são deduplicados por servidor: uma oferta enviada em um servidor nã
 As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente na inicialização. Não é necessário apagar ou recriar o banco existente.
 
 
+## Administração multi-servidor
+- Acesse `/servers` no dashboard para visualizar os servidores que configuraram `/configurar_canal`, seus canais, estado das notificações, jogos monitorados, alertas de preço e volume de mensagens enviadas.
+- O painel permite pausar ou retomar as notificações gerais de cada servidor individualmente. Essa ação equivale a `/pausar_alertas` e `/retomar_alertas` e não altera as preferências dos outros servidores.
+- A identificação é feita pelo ID do servidor Discord; nomes amigáveis não são persistidos pelo bot.
+- O resumo é atualizado sob demanda e usa os registros armazenados no PostgreSQL.
+
 ### Monitoramento de variações de preço no Discord
 - Cada servidor pode manter sua própria lista, independente do monitoramento do painel e dos demais servidores.
 - Use `/monitorar_variacao appid:...` para acompanhar um jogo, `/desmonitorar_variacao appid:...` para removê-lo e `/jogos_monitorados` para consultar a lista.
