@@ -71,3 +71,11 @@ O mesmo bot pode atender vários servidores Discord usando a mesma instalação 
 Os alertas são deduplicados por servidor: uma oferta enviada em um servidor não impede que seja enviada aos demais. O scanner continua usando `SCAN_INTERVAL_SECONDS` para definir a frequência de consulta à Steam. O canal antigo definido em `DISCORD_CHANNEL_ID` continua funcionando para compatibilidade; se um servidor configurar exatamente esse mesmo canal, ele não receberá mensagens duplicadas.
 
 As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente na inicialização. Não é necessário apagar ou recriar o banco existente.
+
+
+### Alertas de preço no Discord
+- Em cada servidor, um administrador configura o canal com `/configurar_canal`.
+- Use `/alerta_preco appid:... preco:...` para criar um alerta de preço-alvo naquele servidor.
+- Consulte os alertas com `/meus_alertas_preco` e remova um deles com `/remover_alerta_preco alerta_id:...`.
+- Quando o preço monitorado atingir o alvo, o bot envia uma mensagem no canal configurado. Se o canal for alterado depois, o alerta usa o novo canal. Alertas respeitam a pausa geral do servidor.
+- Alertas do Discord são independentes dos alertas criados no painel administrativo.
