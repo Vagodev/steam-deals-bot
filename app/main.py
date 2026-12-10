@@ -1,0 +1,37 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from starlette.middleware.sessions import SessionMiddleware
+from app.config import settings
+from app.db import init_db
+from app.dashboard import router as dashboard_router
+from app.discord_bot import bot
+from app.scanner import scanner_loop
+
+logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO),
+                    format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    scanner_task = asyncio.create_task(scanner_loop(), name="steam-scanner")
+    discord_task = None
+    if settings.discord_token:
+        discord_task = asyncio.create_task(bot.start(settings.discord_token), name="discord-bot")
+    else:
+        log.warning("DISCORD_TOKEN ausente: painel ativo, bot Discord desligado.")
+    yield
+    scanner_task.cancel()
+    try: await scanner_task
+    except asyncio.CancelledError: pass
+    if discord_task:
+        await bot.close()
+        discord_task.cancel()
+        try: await discord_task
+        except BaseException: pass
+
+app = FastAPI(title="Steam Deals Bot", version="1.0.0", lifespan=lifespan)
+app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", https_only=settings.cookie_secure)
+app.include_router(dashboard_router)

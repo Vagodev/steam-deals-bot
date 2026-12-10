@@ -1,0 +1,52 @@
+from datetime import datetime, timezone
+from sqlalchemy import String, Integer, Boolean, DateTime, ForeignKey, BigInteger, UniqueConstraint, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.db import Base
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+class Game(Base):
+    __tablename__ = "games"
+    app_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), index=True)
+    header_image: Mapped[str | None] = mapped_column(Text, nullable=True)
+    store_url: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    offers = relationship("Offer", back_populates="game")
+
+class Offer(Base):
+    __tablename__ = "offers"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True)
+    original_cents: Mapped[int] = mapped_column(Integer, default=0)
+    final_cents: Mapped[int] = mapped_column(Integer, default=0)
+    discount_percent: Mapped[int] = mapped_column(Integer, default=0)
+    is_free: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_historical_low: Mapped[bool] = mapped_column(Boolean, default=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    game = relationship("Game", back_populates="offers")
+
+class PriceObservation(Base):
+    __tablename__ = "price_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True)
+    final_cents: Mapped[int] = mapped_column(Integer)
+    original_cents: Mapped[int] = mapped_column(Integer)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    offer_key: Mapped[str] = mapped_column(String(100), index=True)
+    discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class TrackedGame(Base):
+    __tablename__ = "tracked_games"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("user_id", "app_id", name="uq_user_tracked_game"),)
