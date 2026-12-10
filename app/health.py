@@ -410,3 +410,14 @@ setInterval(()=>refreshHealth().catch(()=>{}),15000);
 </script>"""
     from app.dashboard import shell
     return HTMLResponse(shell("Saúde do sistema", body))
+
+
+@router.get("/healthz")
+async def railway_readiness_check():
+    """Endpoint público mínimo para readiness do Railway, sem expor detalhes internos."""
+    try:
+        async with SessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ok"}
