@@ -506,6 +506,7 @@ async def configure_price_changes(
     )
 
 
+@configure_price_changes.error
 @configure_channel.error
 @configure_discount.error
 @configure_free_games.error
