@@ -519,11 +519,13 @@ async def api_outbox_diagnostics(request: Request):
     cutoff = utcnow() - __import__("datetime").timedelta(days=30)
     async with SessionLocal() as session:
         attempts = (await session.execute(
-            select(DiscordOutboxAttempt).where(
+            select(DiscordOutboxAttempt, DiscordOutbox.channel_id)
+            .join(DiscordOutbox, DiscordOutbox.id == DiscordOutboxAttempt.outbox_id)
+            .where(
                 DiscordOutboxAttempt.attempted_at >= cutoff,
                 DiscordOutboxAttempt.outcome == "failure",
             )
-        )).scalars().all()
+        )).all()
         statuses = (await session.execute(
             select(DiscordOutbox.guild_id, DiscordOutbox.channel_id, DiscordOutbox.status, func.count(DiscordOutbox.id))
             .where(DiscordOutbox.status.in_(("pending", "dead")))
@@ -531,11 +533,12 @@ async def api_outbox_diagnostics(request: Request):
         )).all()
 
     grouped = {}
-    for attempt in attempts:
+    for attempt, channel_id in attempts:
         group = grouped.setdefault(attempt.guild_id, {"error_counts": {}, "failures": 0, "pending": 0, "dead": 0, "channel_ids": set()})
         error = attempt.error_class or "UnknownError"
         group["error_counts"][error] = group["error_counts"].get(error, 0) + 1
         group["failures"] += 1
+        group["channel_ids"].add(str(channel_id))
     for guild_id, channel_id, status, count in statuses:
         group = grouped.setdefault(guild_id, {"error_counts": {}, "failures": 0, "pending": 0, "dead": 0, "channel_ids": set()})
         group[status] += int(count)
