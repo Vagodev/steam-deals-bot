@@ -286,3 +286,34 @@ def test_discord_connection_diagnostic_reports_live_latency_and_guilds():
     assert result["latency_ms"] == 42.5
     assert result["guild_count"] == 7
     assert "não confirma permissões individuais" in result["detail"]
+
+
+def test_channel_permission_diagnostic_accepts_required_text_channel_permissions():
+    from types import SimpleNamespace
+    from app.outbox import diagnose_channel_permissions
+    result = diagnose_channel_permissions(SimpleNamespace(
+        view_channel=True, send_messages=True, embed_links=True
+    ))
+    assert result["status"] == "ok"
+    assert result["can_send_embeds"] is True
+    assert result["missing"] == []
+
+
+def test_channel_permission_diagnostic_lists_missing_permissions():
+    from types import SimpleNamespace
+    from app.outbox import diagnose_channel_permissions
+    result = diagnose_channel_permissions(SimpleNamespace(
+        view_channel=True, send_messages=False, embed_links=False
+    ))
+    assert result["status"] == "missing_permissions"
+    assert result["missing"] == ["Enviar mensagens", "Incorporar links"]
+    assert result["can_send_embeds"] is False
+
+
+def test_thread_permission_diagnostic_uses_send_messages_in_threads():
+    from types import SimpleNamespace
+    from app.outbox import diagnose_channel_permissions
+    result = diagnose_channel_permissions(SimpleNamespace(
+        view_channel=True, send_messages=True, send_messages_in_threads=False, embed_links=True
+    ), is_thread=True)
+    assert result["missing"] == ["Enviar mensagens em threads"]
