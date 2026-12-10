@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Boolean, DateTime, ForeignKey, BigInteger, UniqueConstraint, Text
+from sqlalchemy import String, Integer, Boolean, DateTime, ForeignKey, BigInteger, UniqueConstraint, Text, Float
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 
@@ -146,7 +146,7 @@ class GuildPriceChangePreference(Base):
     notify_drops: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notify_new_lows: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notify_rises: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    min_change_percent: Mapped[float] = mapped_column(Integer, default=1, nullable=False)
+    min_change_percent: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
