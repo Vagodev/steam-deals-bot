@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
-from app.outbox import diagnose_outbox_guild, diagnose_discord_connection
+from app.outbox import diagnose_outbox_guild, diagnose_discord_connection, diagnose_channel_permissions
 from app.discord_bot import bot
 
 router = APIRouter()
@@ -419,7 +419,8 @@ async def outbox_page(request: Request):
 <section><h1>Fila de entrega Discord</h1><div class="muted">Acompanhe mensagens pendentes, enviadas e isoladas após falhas repetidas.</div></section>
 <div class="stats" id="outbox-stats"><div class="stat"><small>Pendentes</small><strong>—</strong></div><div class="stat"><small>Enviadas</small><strong>—</strong></div><div class="stat"><small>Problemáticas</small><strong>—</strong></div><div class="stat"><small>Máximo de tentativas</small><strong>8</strong></div></div>
 <section><h2>Desempenho dos últimos 30 dias</h2><div class="muted" id="delivery-window">Métricas das tentativas concluídas.</div><div class="table-wrap"><table><thead><tr><th>Servidor</th><th>Tentativas</th><th>Entregues</th><th>Falhas</th><th>Sucesso</th><th>Tempo médio</th></tr></thead><tbody id="guild-metrics"><tr><td colspan="6" class="empty">Carregando métricas…</td></tr></tbody></table></div></section>
-<section><h2>Conectividade global do Discord</h2><div id="discord-connection" class="panel">Verificando conexão…</div></section>\n<section><div class="section-head"><div><h2>Diagnóstico por servidor</h2><div class="muted">Sinais inferidos das falhas registradas nos últimos 30 dias; não é uma verificação ao vivo das permissões.</div></div></div><div id="outbox-diagnostics" class="history-list"><div class="empty">Carregando diagnósticos…</div></div></section>
+<section><h2>Conectividade global do Discord</h2><div id="discord-connection" class="panel">Verificando conexão…</div></section>
+<section><div class="section-head"><div><h2>Verificação ao vivo de permissões por canal</h2><div class="muted">Consulta somente leitura: Visualizar canal, Enviar mensagens e Incorporar links. Não altera permissões.</div></div><button class="btn" id="check-permissions">Verificar canais agora</button></div><div id="channel-permissions" class="history-list"><div class="empty">Clique em “Verificar canais agora” para iniciar a verificação.</div></div></section>\n<section><div class="section-head"><div><h2>Diagnóstico por servidor</h2><div class="muted">Sinais inferidos das falhas registradas nos últimos 30 dias; não é uma verificação ao vivo das permissões.</div></div></div><div id="outbox-diagnostics" class="history-list"><div class="empty">Carregando diagnósticos…</div></div></section>
 <div class="section-head"><div><h2>Mensagens recentes</h2><div class="muted">Falhas exibem apenas a classe do erro; nenhum conteúdo sensível é mostrado.</div></div><button class="btn" id="refresh">Atualizar</button></div>
 <div class="table-wrap"><table><thead><tr><th>Mensagem</th><th>Destino</th><th>Status</th><th>Tentativas</th><th>Última falha</th><th>Próxima tentativa</th><th>Ação</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="7" class="empty">Carregando…</td></tr></tbody></table></div>
 <div class="foot">Backoff exponencial a partir de 1 minuto, com teto de 6 horas e jitter. Erros permanentes ou 8 tentativas sem sucesso são movidos para Problemáticas. Reprocessar uma mensagem reinicia o contador.</div>
@@ -434,7 +435,9 @@ async function load(){
   d.diagnostics=diagnosticData.diagnostics||[];
   const dc=diagnosticData.discord_connection||{};
   document.querySelector('#discord-connection').innerHTML='<strong>'+esc(dc.label||'Estado desconhecido')+'</strong><div class="muted" style="margin-top:6px">'+esc(dc.detail||'')+'</div><div class="muted">Latência: '+(dc.latency_ms==null?'—':esc(dc.latency_ms+' ms'))+' · Servidores conectados: '+esc(dc.guild_count??0)+'</div>';
- document.querySelector('#delivery-window').textContent=d.metrics.window_label+' · '+d.metrics.attempts+' tentativas concluídas · '+d.metrics.success_rate+'% de sucesso · '+d.metrics.avg_duration_ms+' ms de duração média';
+ const permissionButton=document.querySelector('#check-permissions');
+  if(permissionButton && !permissionButton.dataset.bound){permissionButton.dataset.bound='1';permissionButton.addEventListener('click',checkChannelPermissions);}
+  document.querySelector('#delivery-window').textContent=d.metrics.window_label+' · '+d.metrics.attempts+' tentativas concluídas · '+d.metrics.success_rate+'% de sucesso · '+d.metrics.avg_duration_ms+' ms de duração média';
  document.querySelector('#guild-metrics').innerHTML=d.by_guild.length?d.by_guild.map(x=>'<tr><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</td><td>'+x.attempts+'</td><td>'+x.successes+'</td><td>'+x.failures+'</td><td>'+x.success_rate+'%</td><td>'+x.avg_duration_ms+' ms</td></tr>').join(''):'<tr><td colspan="6" class="empty">Ainda não há tentativas concluídas no período.</td></tr>';
  document.querySelector('#outbox-diagnostics').innerHTML=d.diagnostics.length?d.diagnostics.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</strong><strong>'+esc(x.label)+'</strong></div><div class="muted" style="margin:6px 0">'+esc(x.diagnosis)+'</div><div>'+esc(x.recommendation)+'</div><div class="muted" style="margin-top:8px">Pendentes: '+x.pending+' · Problemáticas: '+x.dead+' · Falhas (30 dias): '+x.failures+' · Canal(is): '+esc(x.channel_ids.join(', ')||'—')+'</div><div class="muted">Evidências: '+esc(Object.entries(x.error_counts).map(([k,v])=>k+' ('+v+')').join(', ')||'sem classe de erro')+'</div></div>').join(''):'<div class="empty">Nenhuma falha recente exige diagnóstico.</div>';
  document.querySelector('#outbox-stats').innerHTML=[['Pendentes',d.summary.pending],['Enviadas',d.summary.sent],['Problemáticas',d.summary.dead],['Máximo de tentativas',8]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+x[1]+'</strong></div>').join('');
@@ -445,6 +448,18 @@ document.querySelector('#outbox-rows').addEventListener('click',async e=>{
  const b=e.target.closest('[data-retry]');if(!b)return;b.disabled=true;
  try{const r=await fetch('/api/outbox/'+b.dataset.retry+'/retry',{method:'POST'});if(!r.ok)throw Error();await load()}catch(_){showError()}finally{b.disabled=false}
 });
+async function checkChannelPermissions(){
+ const button=document.querySelector('#check-permissions'), target=document.querySelector('#channel-permissions');
+ button.disabled=true;button.textContent='Verificando…';target.innerHTML='<div class="empty">Consultando permissões efetivas dos canais configurados…</div>';
+ try{
+  const response=await fetch('/api/outbox/channel-permissions');
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  target.innerHTML='<div class="muted">'+esc(data.checked_at?new Date(data.checked_at).toLocaleString('pt-BR'):'')+' · '+esc(data.checked)+' canais verificados</div>'+
+   (data.results.length?data.results.map(x=>'<div class="panel"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>Servidor '+esc(x.guild_id)+'</strong><strong>'+esc(x.label)+'</strong></div><div class="muted" style="margin:6px 0">Canal '+esc(x.channel_id)+' · '+esc(x.channel_name||'')+'</div><div>'+esc(x.detail||'')+'</div><div class="muted" style="margin-top:6px">'+(x.missing?.length?'Permissões ausentes: '+esc(x.missing.join(', ')):'Permissões necessárias disponíveis')+'</div></div>').join(''):'<div class="empty">Nenhum servidor configurado para verificação.</div>');
+ }catch(_){target.innerHTML='<div class="empty">Não foi possível verificar os canais. Confirme se o bot está conectado e tente novamente.</div>'}
+ finally{button.disabled=false;button.textContent='Verificar canais agora'}
+}
 function showError(){document.querySelector('#outbox-rows').innerHTML='<tr><td colspan="7" class="empty">Não foi possível consultar a Outbox. Atualize a página.</td></tr>'}
 load().catch(showError);
 </script>"""
@@ -568,6 +583,94 @@ async def api_outbox_diagnostics(request: Request):
         guild_count=len(bot.guilds) if bot.is_ready() else 0,
     )
     return {"window_label": "Últimos 30 dias", "diagnostics": diagnostics, "discord_connection": connection}
+
+
+@router.get("/api/outbox/channel-permissions")
+async def api_outbox_channel_permissions(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    from datetime import datetime, timezone
+    import discord
+
+    if not settings.discord_token or not bot.is_ready() or bot.user is None:
+        return {
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "checked": 0,
+            "results": [{
+                "guild_id": None, "channel_id": None,
+                "status": "discord_unavailable",
+                "label": "Bot desconectado",
+                "detail": "Conecte o bot ao Discord antes de verificar permissões por canal.",
+                "missing": [],
+            }],
+        }
+
+    async with SessionLocal() as session:
+        configs = (await session.execute(
+            select(GuildConfig).order_by(GuildConfig.guild_id)
+        )).scalars().all()
+
+    results = []
+    for config in configs:
+        item = {
+            "guild_id": config.guild_id,
+            "channel_id": config.channel_id,
+            "channel_name": None,
+            "status": "unknown",
+            "label": "Não verificado",
+            "detail": "",
+            "missing": [],
+        }
+        try:
+            channel = bot.get_channel(config.channel_id)
+            if channel is None:
+                channel = await bot.fetch_channel(config.channel_id)
+            channel_guild = getattr(channel, "guild", None)
+            if channel_guild is None or int(channel_guild.id) != int(config.guild_id):
+                item.update({
+                    "status": "wrong_destination",
+                    "label": "Destino incompatível",
+                    "detail": "O canal não pertence ao servidor associado à configuração.",
+                })
+            else:
+                permissions = channel.permissions_for(bot.user)
+                is_thread = isinstance(channel, discord.Thread)
+                diagnosis = diagnose_channel_permissions(permissions, is_thread=is_thread)
+                item.update(diagnosis)
+                item["label"] = "Permissões suficientes" if diagnosis["status"] == "ok" else "Permissões ausentes"
+                item["channel_name"] = str(getattr(channel, "name", ""))[:100]
+                item["detail"] = (
+                    "O bot pode visualizar o canal, enviar mensagens e incorporar links."
+                    if diagnosis["status"] == "ok"
+                    else "O envio de embeds pode falhar até que as permissões indicadas sejam concedidas."
+                )
+        except discord.Forbidden:
+            item.update({
+                "status": "forbidden", "label": "Acesso negado",
+                "detail": "O Discord recusou a consulta ao canal. Verifique se o bot tem acesso ao servidor e ao canal.",
+            })
+        except discord.NotFound:
+            item.update({
+                "status": "not_found", "label": "Canal não encontrado",
+                "detail": "O Discord não localizou o canal. Ele pode ter sido removido ou estar inacessível ao bot.",
+            })
+        except discord.HTTPException as exc:
+            item.update({
+                "status": "discord_error", "label": "Falha na consulta",
+                "detail": f"O Discord retornou um erro HTTP {getattr(exc, 'status', 'desconhecido')}.",
+            })
+        except Exception:
+            item.update({
+                "status": "check_error", "label": "Erro na verificação",
+                "detail": "Ocorreu uma falha inesperada ao consultar este destino.",
+            })
+        results.append(item)
+
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked": len(results),
+        "results": results,
+    }
 
 
 @router.post("/api/outbox/{outbox_id}/retry")
