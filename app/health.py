@@ -3,10 +3,11 @@ import time
 from datetime import datetime, timezone
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from sqlalchemy import text
+from sqlalchemy import text, select, desc
 from app.db import SessionLocal
 from app.config import settings
 from app.discord_bot import bot
+from app.models import OperationalEvent
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,6 +51,63 @@ def scan_stopped():
 
 def _auth(request):
     return request.session.get("authenticated") is True
+
+async def record_operational_event(source, event_type, message, severity="info"):
+    """Persist authored, non-sensitive summaries; never store raw exceptions."""
+    try:
+        async with SessionLocal() as session:
+            session.add(OperationalEvent(
+                source=str(source)[:30], event_type=str(event_type)[:50],
+                message=str(message)[:300], severity=severity if severity in {"info", "warning", "error"} else "info",
+            ))
+            await session.commit()
+    except Exception:
+        log.exception("Não foi possível persistir evento operacional.")
+
+
+@router.get("/api/operations/events")
+async def operational_events_api(request: Request, limit: int = 100):
+    if not _auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    limit = max(1, min(limit, 200))
+    async with SessionLocal() as session:
+        rows = (await session.execute(
+            select(OperationalEvent).order_by(desc(OperationalEvent.created_at), desc(OperationalEvent.id)).limit(limit)
+        )).scalars().all()
+    return {"items": [{
+        "id": row.id, "severity": row.severity, "source": row.source,
+        "event_type": row.event_type, "message": row.message,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]}
+
+
+@router.get("/operations", response_class=HTMLResponse)
+async def operational_events_page(request: Request):
+    if not _auth(request):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/login", status_code=303)
+    from app.dashboard import shell, header
+    body = header("health") + """
+<section><h1>Logs operacionais</h1><div class="muted">Histórico persistente de eventos do scanner e da conexão Discord.</div></section>
+<div class="filters"><select id="severity"><option value="">Todos os níveis</option><option value="error">Erros</option><option value="warning">Avisos</option><option value="info">Informações</option></select><select id="source"><option value="">Todas as origens</option><option value="scanner">Scanner</option><option value="discord">Discord</option><option value="steam">Steam</option><option value="database">Banco de dados</option></select><button class="btn primary" id="refresh">Atualizar</button></div>
+<div class="muted" id="event-count">Carregando eventos…</div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Data/hora</th><th>Nível</th><th>Origem</th><th>Evento</th><th>Descrição</th></tr></thead><tbody id="events"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div>
+<div class="foot">Exibindo até 200 eventos mais recentes. Mensagens são resumos sanitizados; credenciais e exceções brutas não são armazenadas.</div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function load(){
+ const r=await fetch('/api/operations/events?limit=200');if(!r.ok)throw Error();
+ const d=await r.json(),severity=document.querySelector('#severity').value,source=document.querySelector('#source').value;
+ const items=d.items.filter(x=>(!severity||x.severity===severity)&&(!source||x.source===source));
+ document.querySelector('#event-count').textContent=items.length+' eventos exibidos · '+d.items.length+' carregados';
+ document.querySelector('#events').innerHTML=items.length?items.map(x=>'<tr><td class="muted">'+esc(x.created_at?new Date(x.created_at).toLocaleString('pt-BR'):'—')+'</td><td>'+esc(x.severity.toUpperCase())+'</td><td>'+esc(x.source)+'</td><td>'+esc(x.event_type)+'</td><td>'+esc(x.message)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty">Nenhum evento encontrado para esses filtros.</td></tr>';
+}
+document.querySelector('#refresh').addEventListener('click',()=>load().catch(showError));
+document.querySelector('#severity').addEventListener('change',()=>load().catch(showError));
+document.querySelector('#source').addEventListener('change',()=>load().catch(showError));
+function showError(){document.querySelector('#events').innerHTML='<tr><td colspan="5" class="empty">Não foi possível carregar os eventos.</td></tr>'}
+load().catch(showError);
+</script>"""
+    return HTMLResponse(shell("Logs operacionais", body))
 
 
 @router.get("/api/health")
