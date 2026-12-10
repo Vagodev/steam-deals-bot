@@ -102,6 +102,15 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - Os registros guardam mensagens-resumo controladas pelo aplicativo, não exceções brutas, tokens, URLs de conexão ou credenciais.
 - Os eventos começam a ser coletados após a implantação desta versão; não existe preenchimento retroativo. Se o PostgreSQL estiver indisponível, novos eventos não poderão ser persistidos durante a falha.
 
+### Alertas administrativos
+- Acesse `/admin-alerts` para consultar alertas ativos e resolvidos e ajustar os limites de detecção.
+- O monitor verifica a cada 30 segundos se o scanner excedeu o prazo configurado, se há erros consecutivos, se o Discord permanece desconectado após a tolerância e se o PostgreSQL responde.
+- Limites padrão: scanner atrasado após 2 intervalos de coleta, 3 erros consecutivos e 120 segundos de tolerância para conexão Discord.
+- O multiplicador de atraso aceita 1 a 10; o limite de erros aceita 1 a 20; a tolerância Discord aceita 30 a 1800 segundos.
+- Alertas ativos são deduplicados e passam para resolvidos automaticamente quando a condição deixa de existir. A página mostra até 100 ocorrências recentes.
+- Os alertas são internos ao dashboard. Não enviam mensagens para servidores Discord.
+- O monitor começa a avaliar após a implantação e cria as tabelas novas automaticamente pelo `create_all()`.
+
 ## Administração multi-servidor
 - Acesse `/servers` no dashboard para visualizar os servidores que configuraram `/configurar_canal`, seus canais, estado das notificações, jogos monitorados, alertas de preço e volume de mensagens enviadas.
 - O painel permite pausar ou retomar as notificações gerais de cada servidor individualmente. Essa ação equivale a `/pausar_alertas` e `/retomar_alertas` e não altera as preferências dos outros servidores.
