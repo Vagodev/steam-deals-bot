@@ -127,7 +127,7 @@ class SteamClient:
                             ends_at = datetime.fromtimestamp(int(raw_end), timezone.utc)
                         except (TypeError, ValueError, OSError):
                             pass
-                elif "limited free promotional package" in package_text or any(
+                elif "limited free promotional package" in package_text and any(
                     bool(option.get("is_free_license")) for option in options
                 ):
                     kind, ends_at = "free_to_keep", None
