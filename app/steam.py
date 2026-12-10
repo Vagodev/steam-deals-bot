@@ -1,11 +1,14 @@
 import asyncio
+import logging
 import httpx
 from app.config import settings
 
 BASE = "https://store.steampowered.com"
+log = logging.getLogger(__name__)
 
 class SteamClient:
     def __init__(self):
+        self.last_crawl_complete = True
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={"User-Agent": "SteamDealsBot/1.0 (Discord deals notifier)"},
@@ -51,29 +54,106 @@ class SteamClient:
         return [x for item in data.get("specials", {}).get("items", []) if (x := self.normalize(item))]
 
     async def paginated_specials(self):
-        found = {}
-        for page in range(settings.max_scan_pages):
-            params = {
-                "query": "", "start": page * settings.page_size, "count": settings.page_size,
-                "specials": 1, "json": 1, "cc": settings.steam_country,
-                "l": settings.steam_language,
-            }
-            r = await self.client.get(f"{BASE}/search/results/", params=params)
-            r.raise_for_status()
-            payload = r.json()
-            items = payload.get("items", [])
-            if not items:
-                break
-            for item in items:
-                normalized = self.normalize(item)
-                if normalized:
-                    found[normalized["app_id"]] = normalized
-            total = int(payload.get("total", 0) or 0)
-            if total and (page + 1) * settings.page_size >= total:
-                break
-            await asyncio.sleep(settings.request_delay_seconds)
-        return list(found.values())
+        """Varre a busca pública de promoções em várias ordenações para ampliar a cobertura.
 
+        Cada ordenação expõe uma janela diferente do catálogo de descontos. Os
+        resultados são consolidados por AppID; falha em uma ordenação não apaga
+        os resultados válidos das demais.
+        """
+        found = {}
+        sort_orders = (
+            None,           # relevância padrão da Steam
+            "Price_ASC",    # menor preço primeiro
+            "Price_DESC",   # maior preço primeiro
+            "Reviews_DESC", # mais avaliados primeiro
+            "Released_DESC",# lançamentos mais recentes primeiro
+        )
+        successful_sweeps = 0
+        failed_sweeps = 0
+
+        for sort_by in sort_orders:
+            sweep_name = sort_by or "Relevance"
+            sweep_ok = False
+            sweep_complete = True
+            sweep_found = 0
+            for page in range(settings.max_scan_pages):
+                params = {
+                    "query": "",
+                    "start": page * settings.page_size,
+                    "count": settings.page_size,
+                    "specials": 1,
+                    "category1": 998,  # somente jogos; exclui DLC/software/hardware
+                    "json": 1,
+                    "cc": settings.steam_country,
+                    "l": settings.steam_language,
+                }
+                if sort_by:
+                    params["sort_by"] = sort_by
+
+                try:
+                    response = await self.client.get(f"{BASE}/search/results/", params=params)
+                    response.raise_for_status()
+                    payload = response.json()
+                    items = payload.get("items") or []
+                    if not isinstance(items, list):
+                        raise ValueError("Formato inesperado na lista de promoções da Steam")
+                    sweep_ok = True
+                    if not items:
+                        break
+
+                    page_count = 0
+                    for item in items:
+                        normalized = self.normalize(item)
+                        if not normalized:
+                            continue
+                        app_id = normalized["app_id"]
+                        previous = found.get(app_id)
+                        # Se a mesma oferta vier de mais de uma ordenação,
+                        # preserva o registro com maior desconto e menor preço.
+                        if previous is None or (
+                            normalized["discount_percent"], -normalized["final_cents"]
+                        ) > (
+                            previous["discount_percent"], -previous["final_cents"]
+                        ):
+                            found[app_id] = normalized
+                        page_count += 1
+                    sweep_found += page_count
+
+                    total = int(payload.get("total", payload.get("total_count", 0)) or 0)
+                    if total and (page + 1) * settings.page_size >= total:
+                        break
+                    if len(items) < settings.page_size:
+                        break
+                    await asyncio.sleep(settings.request_delay_seconds)
+                except (httpx.HTTPError, ValueError, TypeError) as exc:
+                    sweep_complete = False
+                    log.warning(
+                        "Crawler Steam: ordenação %s interrompida na página %s: %s",
+                        sweep_name, page + 1, type(exc).__name__,
+                    )
+                    break
+
+            if sweep_ok and sweep_complete:
+                successful_sweeps += 1
+            else:
+                failed_sweeps += 1
+            log.info(
+                "Crawler Steam: ordenação %s terminou com %s resultados lidos (%s)",
+                sweep_name, sweep_found,
+                "completa" if sweep_ok and sweep_complete else "parcial/falhou",
+            )
+
+        if successful_sweeps == 0:
+            raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
+
+        self.last_crawl_complete = successful_sweeps >= 3
+        if failed_sweeps:
+            log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
+        log.info(
+            "Crawler Steam: %s ordenações concluídas, %s jogos únicos encontrados",
+            successful_sweeps, len(found),
+        )
+        return list(found.values())
 
     async def free_promotions(self, max_items=60):
         """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""

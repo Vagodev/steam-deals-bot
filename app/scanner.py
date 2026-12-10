@@ -141,12 +141,21 @@ async def _scan_once_unlocked():
             log.exception("Falha na vitrine de ofertas")
             await record_operational_event("steam", "featured_specials_failed", "A vitrine de ofertas da Steam falhou.", "warning")
         try:
-            for x in await steam.paginated_specials():
+            paginated_items = await steam.paginated_specials()
+            for x in paginated_items:
                 items[x["app_id"]] = x
-            sources_ok += 1
+            if steam.last_crawl_complete:
+                sources_ok += 1
+            else:
+                log.warning("Crawler Steam trouxe resultados parciais; preservando o snapshot anterior.")
+                await record_operational_event(
+                    "steam", "paginated_specials_partial",
+                    f"Busca paginada parcial: {len(paginated_items)} jogos encontrados; snapshot anterior preservado.",
+                    "warning",
+                )
         except Exception:
             log.exception("Falha na busca paginada")
-            await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de ofertas da Steam falhou.", "warning")
+            await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de promoções da Steam falhou.", "warning")
 
         free_items = []
         free_source_ok = False
