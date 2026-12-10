@@ -108,6 +108,8 @@ class SteamClient:
                 if not entry.get("success"):
                     continue
                 data = entry.get("data", {})
+                if data.get("type") != "game":
+                    continue
                 groups = data.get("package_groups") or []
                 group_list = [groups] if isinstance(groups, dict) else groups
                 options = [
