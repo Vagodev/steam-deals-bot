@@ -12,7 +12,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
+from app.models import DiscordOutbox, DiscordOutboxState, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
 
 router = APIRouter()
@@ -87,7 +87,7 @@ table{{width:100%;border-collapse:collapse;min-width:720px}}th,td{{padding:12px 
 
 
 def header(active="overview"):
-    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers"), ("/health", "♥ Saúde", "health"), ("/operations", "▤ Logs", "operations"), ("/admin-alerts", "⚠ Alertas admin", "admin-alerts")]
+    links = [("/", "Visão geral", "overview"), ("/offers", "Ofertas", "offers"), ("/calendar", "Calendário", "calendar"), ("/games", "Jogos", "games"), ("/favorites", "★ Favoritos", "favorites"), ("/alerts", "◉ Alertas", "alerts"), ("/insights", "◈ Inteligência", "insights"), ("/watchlist", "◎ Monitoramento", "watchlist"), ("/notifications", "♧ Notificações", "notifications"), ("/servers", "▦ Servidores", "servers"), ("/health", "♥ Saúde", "health"), ("/operations", "▤ Logs", "operations"), ("/admin-alerts", "⚠ Alertas admin", "admin-alerts"), ("/outbox", "▤ Outbox", "outbox")]
     nav = "".join(f'<a class="{"active" if key == active else ""}" href="{url}">{label}</a>' for url, label, key in links)
     return f'<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="sub">Painel de ofertas · Região Brasil</div></div><nav class="nav">{nav}<form method="post" action="/logout" style="display:inline"><button class="btn" type="submit">Sair</button></form></nav></header>'
 
@@ -406,3 +406,93 @@ async def api_set_server_notifications(request: Request, guild_id: int):
         config.notifications_enabled = enabled
         await session.commit()
     return {"ok": True, "guild_id": str(guild_id), "notifications_enabled": enabled}
+
+
+
+@router.get("/outbox", response_class=HTMLResponse)
+async def outbox_page(request: Request):
+    if not auth(request):
+        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    body = header("outbox") + """
+<section><h1>Fila de entrega Discord</h1><div class="muted">Acompanhe mensagens pendentes, enviadas e isoladas após falhas repetidas.</div></section>
+<div class="stats" id="outbox-stats"><div class="stat"><small>Pendentes</small><strong>—</strong></div><div class="stat"><small>Enviadas</small><strong>—</strong></div><div class="stat"><small>Problemáticas</small><strong>—</strong></div><div class="stat"><small>Máximo de tentativas</small><strong>8</strong></div></div>
+<div class="section-head"><div><h2>Mensagens recentes</h2><div class="muted">Falhas exibem apenas a classe do erro; nenhum conteúdo sensível é mostrado.</div></div><button class="btn" id="refresh">Atualizar</button></div>
+<div class="table-wrap"><table><thead><tr><th>Mensagem</th><th>Destino</th><th>Status</th><th>Tentativas</th><th>Última falha</th><th>Próxima tentativa</th><th>Ação</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="7" class="empty">Carregando…</td></tr></tbody></table></div>
+<div class="foot">Backoff exponencial a partir de 1 minuto, com teto de 6 horas e jitter. Erros permanentes ou 8 tentativas sem sucesso são movidos para Problemáticas. Reprocessar uma mensagem reinicia o contador.</div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const date=s=>s?new Date(s).toLocaleString('pt-BR'):'—';
+async function load(){
+ const r=await fetch('/api/outbox');if(!r.ok)throw Error();
+ const d=await r.json();
+ document.querySelector('#outbox-stats').innerHTML=[['Pendentes',d.summary.pending],['Enviadas',d.summary.sent],['Problemáticas',d.summary.dead],['Máximo de tentativas',8]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+x[1]+'</strong></div>').join('');
+ document.querySelector('#outbox-rows').innerHTML=d.items.length?d.items.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong><div class="muted">#'+x.id+' · '+esc(x.dedupe_key)+'</div></td><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'<div class="muted">Canal '+esc(x.channel_id)+'</div></td><td>'+esc(x.status)+'</td><td>'+x.attempts+'</td><td>'+esc(x.last_error||'—')+'</td><td>'+date(x.next_attempt_at)+'</td><td>'+(x.status==='dead'?'<button class="btn primary" data-retry="'+x.id+'">Reprocessar</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="7" class="empty">Nenhuma mensagem na fila.</td></tr>';
+}
+document.querySelector('#refresh').addEventListener('click',()=>load().catch(showError));
+document.querySelector('#outbox-rows').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-retry]');if(!b)return;b.disabled=true;
+ try{const r=await fetch('/api/outbox/'+b.dataset.retry+'/retry',{method:'POST'});if(!r.ok)throw Error();await load()}catch(_){showError()}finally{b.disabled=false}
+});
+function showError(){document.querySelector('#outbox-rows').innerHTML='<tr><td colspan="7" class="empty">Não foi possível consultar a Outbox. Atualize a página.</td></tr>'}
+load().catch(showError);
+</script>"""
+    return HTMLResponse(shell("Outbox", body))
+
+
+@router.get("/api/outbox")
+async def api_outbox(request: Request):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        counts = {}
+        for status in ("pending", "sent", "dead"):
+            counts[status] = await session.scalar(
+                select(func.count(DiscordOutbox.id)).where(DiscordOutbox.status == status)
+            ) or 0
+        rows = (await session.execute(
+            select(DiscordOutbox, DiscordOutboxState)
+            .outerjoin(DiscordOutboxState, DiscordOutboxState.outbox_id == DiscordOutbox.id)
+            .order_by(desc(DiscordOutbox.created_at), desc(DiscordOutbox.id)).limit(100)
+        )).all()
+    items = []
+    for row, state in rows:
+        try:
+            payload = __import__("json").loads(row.payload)
+            title = str(payload.get("title") or "Mensagem Discord")[:256]
+        except Exception:
+            title = "Payload inválido"
+        items.append({
+            "id": row.id, "dedupe_key": row.dedupe_key,
+            "guild_id": row.guild_id, "channel_id": row.channel_id,
+            "status": row.status, "attempts": row.attempts,
+            "last_error": row.last_error,
+            "next_attempt_at": state.next_attempt_at.isoformat() if state and state.next_attempt_at else None,
+            "title": title,
+        })
+    return {"summary": counts, "items": items}
+
+
+@router.post("/api/outbox/{outbox_id}/retry")
+async def api_retry_outbox(request: Request, outbox_id: int):
+    if not auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    async with SessionLocal() as session:
+        row = await session.get(DiscordOutbox, outbox_id)
+        if row is None:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        if row.status != "dead":
+            return JSONResponse({"error": "only_dead_items_can_be_retried"}, status_code=409)
+        state = await session.get(DiscordOutboxState, row.id)
+        if state is None:
+            state = DiscordOutboxState(outbox_id=row.id)
+            session.add(state)
+        row.status = "pending"
+        row.attempts = 0
+        row.last_error = None
+        state.dead_at = None
+        state.last_attempt_at = None
+        state.next_attempt_at = utcnow()
+        await session.commit()
+    return {"ok": True, "id": outbox_id, "status": "pending"}
+
+
