@@ -474,3 +474,22 @@ async def deliver_pending_outbox(limit=100):
                     ))
                     await session.commit()
     return delivered
+
+
+def diagnose_channel_permissions(permissions, is_thread=False):
+    """Avalia permissões efetivas de leitura e envio sem alterar configurações."""
+    required = {
+        "view_channel": ("Visualizar canal", bool(getattr(permissions, "view_channel", False))),
+        ("send_messages_in_threads" if is_thread else "send_messages"): (
+            "Enviar mensagens em threads" if is_thread else "Enviar mensagens",
+            bool(getattr(permissions, "send_messages_in_threads" if is_thread else "send_messages", False)),
+        ),
+        "embed_links": ("Incorporar links", bool(getattr(permissions, "embed_links", False))),
+    }
+    missing = [label for label, allowed in required.values() if not allowed]
+    return {
+        "status": "ok" if not missing else "missing_permissions",
+        "required": [label for label, _ in required.values()],
+        "missing": missing,
+        "can_send_embeds": not missing,
+    }
