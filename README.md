@@ -21,7 +21,12 @@ Bot Discord e painel web para monitorar ofertas da Steam Brasil.
 
 Os valores e o histórico refletem somente o que o scanner observou desde sua instalação. A listagem do painel não deve ser interpretada como cobertura integral do catálogo Steam.
 
-## Alertas personalizados de preço\n- Acesse `/alerts` para criar alertas com preço-alvo em reais para jogos já catalogados.\n- O scanner verifica os alertas a cada ciclo e registra quando o preço observado fica igual ou abaixo do alvo. Cada alerta é acionado uma única vez; ele permanece no painel para consulta ou remoção.\n- Nesta etapa, os alertas são registrados no painel. O envio desses alertas personalizados para canais Discord será configurado em uma etapa posterior, sem interferir nos alertas gerais por servidor.\n\n## Inteligência do painel
+## Alertas personalizados de preço\n- Acesse `/alerts` para criar alertas com preço-alvo em reais para jogos já catalogados.\n- O scanner verifica os alertas a cada ciclo e registra quando o preço observado fica igual ou abaixo do alvo. Cada alerta é acionado uma única vez; ele permanece no painel para consulta ou remoção.\n- Nesta etapa, os alertas são registrados no painel. O envio desses alertas personalizados para canais Discord será configurado em uma etapa posterior, sem interferir nos alertas gerais por servidor.\n\n## Monitoramento de jogos
+- Acesse `/watchlist` para manter uma lista de jogos acompanhados, separada dos favoritos e dos alertas de preço.
+- O painel compara as duas observações mais recentes do scanner e indica queda, alta ou estabilidade, com variação em reais e percentual.
+- Uma última observação com 48 horas ou mais é sinalizada como antiga. Isso não confirma o fim de uma promoção, pois o feed da Steam não garante cobertura integral de todas as ofertas.
+
+## Inteligência do painel
 - Acesse `/insights` para acompanhar alertas ativos e atingidos, volume de observações recentes, maiores descontos e economia potencial estimada por unidade.
 - A economia potencial é uma estimativa calculada sobre a última oferta observada por jogo; não representa compras realizadas ou economia efetivamente obtida.
 
