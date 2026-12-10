@@ -58,101 +58,61 @@ class SteamClient:
         return [x for item in data.get("specials", {}).get("items", []) if (x := self.normalize(item))]
 
     async def specials_page_batches(self):
-        """Lê os blocos do hub /specials da Steam, fonte da página indicada."""
+        """Coleta os cards reais da página /specials e valida preços via App Details em BRL."""
         import re
         from bs4 import BeautifulSoup
 
+        response = await self.client.get(f"{BASE}/specials/", params={
+            "recnextbatch": 3,
+            "snr": "1_4_4_",
+            "cc": settings.steam_country.upper(),
+            "l": settings.steam_language,
+        })
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        anchors = soup.select('a[href*="/app/"]')
+        if not anchors:
+            raise ValueError("A página /specials da Steam não retornou cards de jogos")
+
         found = {}
-        complete = False
-        endpoint = f"{BASE}/contenthub/querypaginated/specials/TopSellers/render/"
-        for page in range(settings.max_scan_pages):
-            params = {
-                "query": "", "start": page * settings.page_size,
-                "count": settings.page_size, "cc": settings.steam_country,
-                "l": settings.steam_language, "v": 4, "tag": "",
-            }
-            response = await self.client.get(endpoint, params=params)
-            response.raise_for_status()
+        self.specials_checked_app_ids = set()
+        candidates = 0
+        failed_details = 0
+
+        for anchor in anchors:
+            match = re.search(r"/app/(\\d+)", anchor.get("href", ""))
+            if not match:
+                continue
+            app_id = int(match.group(1))
+            if app_id in self.specials_checked_app_ids:
+                continue
+
+            sale_node = anchor.select_one(
+                "[aria-label*='desconto'], [aria-label*='discount'], "
+                "[class*='StoreSalePriceWidgetContainer']"
+            )
+            if not sale_node:
+                continue
+
+            candidates += 1
+            self.specials_checked_app_ids.add(app_id)
             try:
-                payload = response.json()
-            except (ValueError, TypeError):
-                payload = {}
-            # Steam's content-hub endpoint returns JSON with results_html.
-            # Keep a text fallback for proxy/error pages, but never assume it is HTML.
-            html = payload.get("results_html") or payload.get("html") or payload.get("items_html")
-            if not isinstance(html, str):
-                html = getattr(response, "text", "") or ""
-
-            soup = BeautifulSoup(html, "html.parser")
-            cards = soup.select("a.tab_item, a.search_result_row, [data-ds-appid]")
-            page_items = 0
-            seen_on_page = set()
-            for card in cards:
-                raw_ids = card.get("data-ds-appid", "")
-                if not raw_ids:
-                    match = re.search(r"/app/(\d+)", card.get("href", ""))
-                    raw_ids = match.group(1) if match else ""
-                for raw_id in re.findall(r"\d+", str(raw_ids)):
-                    app_id = int(raw_id)
-                    if app_id in seen_on_page:
-                        continue
-                    seen_on_page.add(app_id)
-                    title_node = card.select_one(".title, .tab_item_name")
-                    name = title_node.get_text(" ", strip=True) if title_node else ""
-                    if not name:
-                        continue
-
-                    def cents(selector, attrs):
-                        node = card.select_one(selector)
-                        if not node:
-                            return None
-                        for attr in attrs:
-                            value = node.get(attr)
-                            if value and str(value).isdigit():
-                                return int(value)
-                        raw = re.sub(r"[^0-9,]", "", node.get_text(" ", strip=True))
-                        if not raw:
-                            return None
-                        return int(raw.replace(".", "").replace(",", ""))
-
-                    # Steam tab_item markup keeps final and original prices in
-                    # separate nodes; do not parse the .search_price wrapper,
-                    # which can contain both amounts concatenated together.
-                    final_price = cents(".tab_item_discount .discount_final_price, .discount_final_price", ("data-price-final", "data-final-price"))
-                    original_price = cents(".discount_original_price", ("data-price-initial", "data-original-price"))
-                    discount_node = card.select_one(".discount_pct")
-                    match = re.search(r"(\d+)\s*%", discount_node.get_text(" ", strip=True)) if discount_node else None
-                    discount = int(match.group(1)) if match else 0
-                    if final_price is None:
-                        continue
-                    original_price = original_price if original_price is not None else final_price
-                    image_node = card.select_one("img")
-                    normalized = self.normalize({
-                        "id": app_id, "name": name, "final_price": final_price,
-                        "original_price": original_price, "discount_percent": discount,
-                        "header_image": image_node.get("src") if image_node else None,
-                    })
-                    if normalized and normalized["original_cents"] > normalized["final_cents"]:
-                        found[app_id] = normalized
-                        page_items += 1
-
-            if not cards:
-                # An empty page is a normal end-of-pagination only when the
-                # endpoint actually returned an empty HTML fragment.
-                complete = not html.strip()
-                break
-            if page_items == 0:
-                # Non-empty markup with no parseable discounted cards is a
-                # schema drift, not proof that pagination has finished.
-                complete = False
-                log.warning("Hub /specials retornou cards, mas nenhum desconto pôde ser interpretado")
-                break
-            if len(cards) < settings.page_size:
-                complete = True
-                break
+                deal = await self.app_details(app_id)
+                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
+                    found[app_id] = deal
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                failed_details += 1
+                log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
             await asyncio.sleep(settings.request_delay_seconds)
 
-        log.info("Hub /specials: %s jogos únicos encontrados (%s)", len(found), "completo" if complete else "parcial")
+        if candidates == 0:
+            raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
+
+        complete = failed_details == 0
+        log.info(
+            "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, %s falhas de detalhes",
+            candidates, len(found), failed_details,
+        )
         return list(found.values()), complete
 
     async def paginated_specials(self):
@@ -212,14 +172,32 @@ class SteamClient:
                         break
 
                     page_count = 0
+                    checked_ids = getattr(self, "specials_checked_app_ids", set())
                     for item in items:
-                        normalized = self.normalize(item)
-                        if not normalized:
+                        # A resposta atual do search/results contém nome/logo;
+                        # o AppID vem no caminho da imagem. O preço BRL é validado
+                        # separadamente pelo endpoint oficial appdetails.
+                        raw_id = item.get("id") or item.get("appid")
+                        if not raw_id:
+                            logo = str(item.get("logo") or "")
+                            match = re.search(r"/apps/(\\d+)/", logo)
+                            raw_id = match.group(1) if match else None
+                        try:
+                            app_id = int(raw_id) if raw_id else None
+                        except (TypeError, ValueError):
+                            app_id = None
+                        if not app_id or app_id in checked_ids:
                             continue
-                        app_id = normalized["app_id"]
+                        checked_ids.add(app_id)
+                        try:
+                            normalized = await self.app_details(app_id)
+                        except (httpx.HTTPError, ValueError, TypeError) as exc:
+                            sweep_complete = False
+                            log.warning("AppDetails complementar falhou para %s: %s", app_id, type(exc).__name__)
+                            continue
+                        if not normalized or normalized["discount_percent"] <= 0 or normalized["original_cents"] <= normalized["final_cents"]:
+                            continue
                         previous = found.get(app_id)
-                        # Se a mesma oferta vier de mais de uma ordenação,
-                        # preserva o registro com maior desconto e menor preço.
                         if previous is None or (
                             normalized["discount_percent"], -normalized["final_cents"]
                         ) > (
@@ -227,6 +205,7 @@ class SteamClient:
                         ):
                             found[app_id] = normalized
                         page_count += 1
+                        await asyncio.sleep(settings.request_delay_seconds)
                     sweep_found += page_count
 
                     total = int(payload.get("total", payload.get("total_count", 0)) or 0)
@@ -371,6 +350,8 @@ class SteamClient:
         p = data.get("price_overview")
         if not p:
             return None
+        if settings.steam_country.lower() == "br" and p.get("currency") != "BRL":
+            raise ValueError(f"Steam retornou moeda inesperada para o Brasil: {p.get('currency')}")
         return self.normalize({
             "id": app_id, "name": data.get("name"), "final_price": p.get("final"),
             "original_price": p.get("initial"), "discount_percent": p.get("discount_percent"),
