@@ -1,10 +1,10 @@
 import asyncio
 import logging
 import discord
-from sqlalchemy import select
+from sqlalchemy import select, desc
 from app.config import settings
 from app.db import SessionLocal
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed, brl
@@ -87,6 +87,32 @@ async def _notify_guild_price_alerts(session, item, channel_cache):
     return notified
 
 
+async def _record_watch_price_event(session, item, previous):
+    """Registra uma mudança real de preço para jogos na lista do painel."""
+    if previous is None or previous.final_cents == item["final_cents"]:
+        return None
+    watched = await session.get(DashboardWatch, item["app_id"])
+    if watched is None:
+        return None
+    minimum_before = await session.scalar(
+        select(PriceObservation.final_cents)
+        .where(PriceObservation.app_id == item["app_id"])
+        .order_by(PriceObservation.final_cents.asc())
+        .limit(1)
+    )
+    if item["final_cents"] < previous.final_cents:
+        event_type = "new_low" if minimum_before is None or item["final_cents"] < minimum_before else "price_drop"
+    else:
+        event_type = "price_rise"
+    event = WatchPriceEvent(
+        app_id=item["app_id"], event_type=event_type,
+        previous_cents=previous.final_cents, current_cents=item["final_cents"],
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
 async def scan_once():
     steam = SteamClient()
     try:
@@ -121,7 +147,12 @@ async def scan_once():
                 legacy_channel = await _get_channel(legacy_channel_id, channel_cache)
 
             for item in items.values():
+                previous_observation = await session.scalar(
+                    select(PriceObservation).where(PriceObservation.app_id == item["app_id"])
+                    .order_by(desc(PriceObservation.observed_at), desc(PriceObservation.id)).limit(1)
+                )
                 offer, is_low = await save_offer(session, item)
+                await _record_watch_price_event(session, item, previous_observation)
                 await _check_price_alerts(session, item)
                 await _notify_guild_price_alerts(session, item, channel_cache)
 
