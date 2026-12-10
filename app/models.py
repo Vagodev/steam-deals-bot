@@ -105,3 +105,12 @@ class GuildPriceAlert(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     triggered_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+
+class DashboardWatch(Base):
+    """Jogos acompanhados explicitamente pelo painel administrativo."""
+    __tablename__ = "dashboard_watches"
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    game = relationship("Game")
