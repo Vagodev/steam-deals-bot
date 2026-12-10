@@ -21,6 +21,15 @@ class SteamDealsBot(commands.Bot):
     async def setup_hook(self):
         await self.tree.sync()
         log.info("Slash commands sincronizados.")
+    async def on_ready(self):
+        from app.health import record_operational_event
+        await record_operational_event("discord", "connected", "O bot conectou ao Discord.")
+        log.info("Discord conectado como %s.", self.user)
+
+    async def on_disconnect(self):
+        from app.health import record_operational_event
+        await record_operational_event("discord", "disconnected", "A conexão com o Discord foi interrompida.", "warning")
+        log.warning("Conexão com Discord interrompida.")
     async def close(self):
         await self.steam.close()
         await super().close()
