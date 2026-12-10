@@ -126,7 +126,8 @@ O scanner usa um advisory lock do PostgreSQL para evitar que duas instâncias ex
 
 - `games`: catálogo dos jogos encontrados.
 - `offers`: observações de ofertas.
-- `current_promotions`: snapshot da lista de promoções atuais exibida no dashboard.\n- `current_free_promotions`: snapshot independente de ofertas Free to Keep e Free Weekend.
+- `current_promotions`: snapshot da lista de promoções atuais exibida no dashboard.
+- `current_free_promotions`: snapshot independente de ofertas Free to Keep e Free Weekend.
 - `price_history`: histórico de preços observado pelo serviço.
 - `guild_configs`: canal e estado de publicação de cada servidor.
 - `guild_notifications`: controle de duplicidade das publicações por servidor.
