@@ -206,14 +206,73 @@ async def enqueue_guild_price_alert(session, alert, config, item):
     return True
 
 
+class ChannelResolutionError(RuntimeError):
+    def __init__(self, error_class):
+        self.error_class = str(error_class or "channel_unavailable")
+        super().__init__("channel_unavailable")
+
+
+def outbox_error_code(exc):
+    if isinstance(exc, ChannelResolutionError):
+        return exc.error_class
+    if isinstance(exc, discord.HTTPException):
+        status = getattr(exc, "status", None)
+        return "HTTPException_" + str(status) if status else "HTTPException"
+    return type(exc).__name__
+
+
+def diagnose_outbox_guild(error_counts, pending=0, dead=0):
+    """Classifica evidências recentes sem afirmar que permissões foram verificadas ao vivo."""
+    errors = {str(name): int(count) for name, count in (error_counts or {}).items() if int(count) > 0}
+    total_failures = sum(errors.values())
+    if not total_failures and not dead:
+        return None
+    if errors.get("Forbidden", 0) or errors.get("HTTPException_403", 0):
+        return {"severity": "critical", "label": "Permissão insuficiente",
+                "diagnosis": "O Discord recusou uma tentativa de envio ou acesso ao canal (403/Forbidden).",
+                "recommendation": "Confira se o bot ainda tem acesso ao canal e as permissões Enviar mensagens e Incorporar links."}
+    if errors.get("NotFound", 0) or errors.get("channel_not_found", 0):
+        return {"severity": "warning", "label": "Canal não encontrado",
+                "diagnosis": "O Discord não localizou o destino. O canal pode ter sido removido ou estar inacessível ao bot.",
+                "recommendation": "Confirme se o canal existe, se o ID configurado está correto e se o bot consegue visualizá-lo."}
+    if errors.get("JSONDecodeError", 0) or errors.get("InvalidArgument", 0):
+        return {"severity": "critical", "label": "Mensagem inválida",
+                "diagnosis": "Uma mensagem da fila não pôde ser interpretada ou montada corretamente.",
+                "recommendation": "Inspecione a origem do payload e os registros da aplicação; não é um problema que se resolva alterando permissões do servidor."}
+    http_4xx = [name for name in errors if name.startswith("HTTPException_") and name != "HTTPException_429"
+                and name.rsplit("_", 1)[-1].isdigit()
+                and 400 <= int(name.rsplit("_", 1)[-1]) < 500]
+    if http_4xx:
+        return {"severity": "warning", "label": "Rejeição HTTP do Discord",
+                "diagnosis": "O Discord rejeitou a requisição com erro HTTP 4xx (não relacionado a rate limit).",
+                "recommendation": "Confira o destino e os detalhes operacionais. A classe/status indica rejeição, mas não identifica sozinho a causa."}
+    if errors.get("HTTPException_429", 0):
+        return {"severity": "info", "label": "Rate limit",
+                "diagnosis": "O Discord limitou temporariamente as requisições. A fila deve aguardar e tentar novamente.",
+                "recommendation": "Não altere permissões por causa desse sinal; mantenha o backoff e acompanhe se as tentativas voltam a ter sucesso."}
+    if errors.get("channel_unavailable", 0) or errors.get("RuntimeError", 0):
+        return {"severity": "warning", "label": "Canal indisponível",
+                "diagnosis": "O bot não conseguiu resolver o canal para enviar a mensagem.",
+                "recommendation": "Confirme se o canal existe, se o bot está no servidor e se ele tem permissão para visualizar o canal."}
+    if dead or total_failures >= 3:
+        return {"severity": "warning", "label": "Falhas recorrentes",
+                "diagnosis": "Há falhas repetidas ou mensagens isoladas na fila, sem uma causa específica identificável pela classe do erro.",
+                "recommendation": "Revise a classe das falhas recentes, o destino configurado e o estado de conexão do bot antes de reprocessar."}
+    return {"severity": "info", "label": "Falha transitória",
+            "diagnosis": "Foi registrada uma falha de entrega sem evidência suficiente para apontar a causa.",
+            "recommendation": "Acompanhe a próxima tentativa automática; se voltar a ocorrer, verifique o estado do Discord e do canal."}
+
+
 async def _resolve_channel(channel_id):
     channel = bot.get_channel(channel_id)
     if channel is None:
         try:
             channel = await bot.fetch_channel(channel_id)
-        except Exception:
-            log.warning("Canal Discord indisponível para entrega pendente (ID %s).", channel_id)
-            return None
+        except Exception as exc:
+            log.warning("Canal Discord indisponível para entrega pendente (ID %s; %s).", channel_id, type(exc).__name__)
+            raise ChannelResolutionError(type(exc).__name__) from exc
+    if channel is None:
+        raise ChannelResolutionError("channel_unavailable")
     return channel
 
 
@@ -374,7 +433,7 @@ async def deliver_pending_outbox(limit=100):
                         outbox_id=row.id, guild_id=row.guild_id,
                         attempt_number=row.attempts, outcome="failure",
                         duration_ms=max(0, int((time.monotonic() - attempt_started) * 1000)),
-                        error_class=type(exc).__name__[:100],
+                        error_class=outbox_error_code(exc)[:100],
                     ))
                     await session.commit()
     return delivered
