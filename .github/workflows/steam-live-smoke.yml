@@ -29,3 +29,11 @@ jobs:
           pip install -r requirements.txt
       - name: Query Steam Specials and validate real cards
         run: PYTHONPATH=. python scripts/steam_live_smoke.py
+
+      - name: Upload Steam probe diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: steam-live-diagnostics
+          path: steam_live_diagnostics.txt
+          if-no-files-found: warn
