@@ -1,5 +1,3 @@
-import time
-
 from app.security import is_same_origin_request
 from app.dashboard import (
     LOGIN_ATTEMPT_LIMIT,
