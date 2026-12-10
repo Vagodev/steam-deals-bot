@@ -5,7 +5,7 @@ import discord
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import DiscordOutbox, GuildConfig, utcnow
+from app.models import DiscordOutbox, GuildConfig, GuildNotification, GuildPriceChangeNotification, utcnow
 from app.discord_bot import bot, brl
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,119 @@ def build_guild_price_alert_payload(item, target_cents):
         ],
         "thumbnail": item.get("header_image"),
     }
+
+
+def build_guild_promotion_payload(item, historical_low=False):
+    fields = [
+        {"name": "Agora", "value": f"**{brl(item['final_cents'])}**", "inline": True},
+        {"name": "Antes", "value": brl(item["original_cents"]), "inline": True},
+        {"name": "Economia", "value": brl(max(0, item["original_cents"] - item["final_cents"])), "inline": True},
+    ]
+    if historical_low:
+        fields.append({"name": "🏆 Histórico", "value": "Menor preço observado pelo bot", "inline": False})
+    return {
+        "kind": "promotion",
+        "title": f"🔥 {item['name']}"[:256],
+        "url": item["store_url"],
+        "description": f"**{item.get('discount_percent', 0)}% OFF**  ·  Steam Brasil",
+        "color": 0x66C0F4,
+        "fields": fields,
+        "image": item.get("header_image"),
+        "footer": "Steam Deals Bot • Preços em BRL • Confirme o preço na loja",
+    }
+
+
+def build_guild_price_change_payload(item, event):
+    direction = event.current_cents - event.previous_cents
+    change_percent = (
+        abs(direction) / event.previous_cents * 100
+        if event.previous_cents > 0 else 100.0
+    )
+    if event.event_type == "new_low":
+        title, color = f"🏆 Novo menor preço observado: {item['name']}", 0xF1C40F
+        description = "O jogo atingiu um novo menor preço observado pelo Steam Deals Bot."
+    elif event.event_type == "price_drop":
+        title, color = f"📉 Queda de preço: {item['name']}", 0x57F287
+        description = "O preço observado diminuiu."
+    else:
+        title, color = f"📈 Aumento de preço: {item['name']}", 0xED4245
+        description = "O preço observado aumentou."
+    return {
+        "kind": "price_change",
+        "title": title[:256],
+        "url": item["store_url"],
+        "description": description,
+        "color": color,
+        "fields": [
+            {"name": "Preço anterior", "value": brl(event.previous_cents), "inline": True},
+            {"name": "Preço atual", "value": brl(event.current_cents), "inline": True},
+            {"name": "Variação", "value": f"{'+' if direction > 0 else '−'}{change_percent:.1f}%", "inline": True},
+        ],
+        "thumbnail": item.get("header_image"),
+        "footer": "Steam Deals Bot • Variação observada entre verificações",
+    }
+
+
+async def _enqueue_payload(session, dedupe_key, config, payload):
+    exists = await session.scalar(
+        select(DiscordOutbox.id).where(DiscordOutbox.dedupe_key == dedupe_key)
+    )
+    if exists:
+        return False
+    session.add(DiscordOutbox(
+        dedupe_key=dedupe_key,
+        guild_id=config.guild_id,
+        channel_id=config.channel_id,
+        payload=json.dumps(payload, ensure_ascii=False),
+        status="pending",
+    ))
+    await session.flush()
+    return True
+
+
+async def enqueue_guild_promotion(session, config, item, historical_low=False):
+    offer_key = __import__("app.repository", fromlist=["offer_key"]).offer_key(item)
+    dedupe_key = f"guild-promotion:{config.guild_id}:{item['app_id']}:{offer_key}"
+    exists = await session.scalar(
+        select(GuildNotification.id).where(
+            GuildNotification.guild_id == config.guild_id,
+            GuildNotification.app_id == item["app_id"],
+            GuildNotification.offer_key == offer_key,
+        )
+    )
+    if exists:
+        return False
+    marker = GuildNotification(
+        guild_id=config.guild_id, app_id=item["app_id"], offer_key=offer_key,
+        discord_message_id=None,
+    )
+    session.add(marker)
+    await session.flush()
+    payload = build_guild_promotion_payload(item, historical_low)
+    payload["notification_type"] = "guild_promotion"
+    payload["notification_id"] = marker.id
+    return await _enqueue_payload(session, dedupe_key, config, payload)
+
+
+async def enqueue_guild_price_change(session, config, item, event):
+    dedupe_key = f"guild-price-change:{config.guild_id}:{event.id}"
+    exists = await session.scalar(
+        select(GuildPriceChangeNotification.id).where(
+            GuildPriceChangeNotification.guild_id == config.guild_id,
+            GuildPriceChangeNotification.event_id == event.id,
+        )
+    )
+    if exists:
+        return False
+    marker = GuildPriceChangeNotification(
+        guild_id=config.guild_id, event_id=event.id, discord_message_id=None,
+    )
+    session.add(marker)
+    await session.flush()
+    payload = build_guild_price_change_payload(item, event)
+    payload["notification_type"] = "guild_price_change"
+    payload["notification_id"] = marker.id
+    return await _enqueue_payload(session, dedupe_key, config, payload)
 
 
 async def enqueue_guild_price_alert(session, alert, config, item):
@@ -101,7 +214,7 @@ async def deliver_pending_outbox(limit=100):
                 title=payload["title"],
                 url=payload["url"],
                 description=payload["description"],
-                color=0x57F287,
+                color=payload.get("color", 0x57F287),
             )
             for field in payload.get("fields", []):
                 embed.add_field(
@@ -111,7 +224,10 @@ async def deliver_pending_outbox(limit=100):
                 )
             if payload.get("thumbnail"):
                 embed.set_thumbnail(url=payload["thumbnail"])
-            embed.set_footer(text="Steam Deals Bot • Alerta personalizado")
+            if payload.get("image"):
+                embed.set_image(url=payload["image"])
+            footer = payload.get("footer") or "Steam Deals Bot • Alerta personalizado"
+            embed.set_footer(text=footer)
             message = await channel.send(embed=embed)
 
             async with SessionLocal() as session:
@@ -121,6 +237,18 @@ async def deliver_pending_outbox(limit=100):
                     row.discord_message_id = str(message.id)
                     row.sent_at = utcnow()
                     row.last_error = None
+                    notification_type = payload.get("notification_type")
+                    notification_id = payload.get("notification_id")
+                    if notification_type == "guild_promotion" and notification_id:
+                        marker = await session.get(GuildNotification, notification_id)
+                        if marker is not None:
+                            marker.discord_message_id = str(message.id)
+                            marker.sent_at = utcnow()
+                    elif notification_type == "guild_price_change" and notification_id:
+                        marker = await session.get(GuildPriceChangeNotification, notification_id)
+                        if marker is not None:
+                            marker.discord_message_id = str(message.id)
+                            marker.sent_at = utcnow()
                     await session.commit()
                     delivered += 1
         except Exception as exc:
