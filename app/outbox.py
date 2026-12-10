@@ -145,7 +145,7 @@ async def enqueue_guild_free_promotion(session, config, item):
     label = "GRÁTIS PARA SEMPRE" if item["kind"] == "free_to_keep" else "FIM DE SEMANA GRÁTIS"
     description = f"**{label}** · Steam Brasil"
     if ends_at:
-        description += f"\\nTermina em: {ends_at.astimezone(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}"
+        description += f"\nTermina em: {ends_at.astimezone(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}"
     payload = {
         "notification_type": "guild_free_promotion", "notification_id": marker.id,
         "title": f"🎁 {item['name']}"[:256], "url": item["store_url"],
