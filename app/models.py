@@ -92,3 +92,16 @@ class PriceAlert(Base):
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     triggered_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     game = relationship("Game")
+
+
+class GuildPriceAlert(Base):
+    """Alerta de preço criado por um servidor Discord."""
+    __tablename__ = "guild_price_alerts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True, nullable=False)
+    target_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triggered_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
