@@ -5,7 +5,7 @@ from discord.ext import commands
 from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
-from app.models import GuildConfig, DiscordOutbox
+from app.models import GuildConfig
 from app.steam import SteamClient
 from app.repository import latest_offers
 
@@ -104,12 +104,6 @@ async def pause_service(interaction: discord.Interaction):
             await interaction.response.send_message("O serviço ainda não foi iniciado. Use /iniciar primeiro.", ephemeral=True)
             return
         config.notifications_enabled = False
-        pending = (await session.execute(select(DiscordOutbox).where(
-            DiscordOutbox.guild_id == interaction.guild_id,
-            DiscordOutbox.status == "pending",
-        ))).scalars().all()
-        for message in pending:
-            message.status = "cancelled"
         await session.commit()
     await interaction.response.send_message("⏸️ Mensagens pausadas neste servidor. Use /retomar quando quiser voltar.", ephemeral=True)
 
