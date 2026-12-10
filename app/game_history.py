@@ -36,12 +36,16 @@ nav a{padding:9px 13px;border:1px solid #2c4351;border-radius:9px;text-decoratio
 svg{width:100%;height:auto;min-height:180px}.history{display:grid;gap:8px}
 .entry{display:flex;justify-content:space-between;border-bottom:1px solid #2c4351;padding:9px 0}
 @media(max-width:600px){body{padding:16px}.game img{width:110px}}
-</style><main><nav><a href="/">Visão geral</a><a href="/offers">Ofertas</a><a href="/calendar">Calendário</a><a href="/games">Jogos</a><a href="/logout">Sair</a></nav>
-<section class="panel game"><img src="__IMAGE__" alt=""><div><h1>__NAME__</h1><p class="muted">AppID __APPID__</p><a href="__STORE__" target="_blank" rel="noopener">Abrir na Steam ↗</a></div></section>
+</style><main><nav><a href="/">Visão geral</a><a href="/offers">Ofertas</a><a href="/calendar">Calendário</a><a href="/games">Jogos</a><a href="/favorites">★ Favoritos</a><a href="/logout">Sair</a></nav>
+<section class="panel game"><img src="__IMAGE__" alt=""><div><h1>__NAME__</h1><p class="muted">AppID __APPID__</p><a href="__STORE__" target="_blank" rel="noopener">Abrir na Steam ↗</a><p><button id="favorite" type="button">☆ Adicionar aos favoritos</button></p></div></section>
 <section class="panel"><h2>Histórico de preços observado</h2><p class="muted">Registros coletados pelo bot. Não representam o histórico completo da Steam.</p>
 <div id="summary" class="muted">Carregando observações…</div><svg id="chart" viewBox="0 0 900 310" role="img" aria-label="Gráfico de evolução do preço"></svg><div id="entries" class="history"></div></section>
 <script>
 const appId=__APPID__;
+const favoriteButton=document.querySelector('#favorite');
+async function refreshFavorite(){const r=await fetch('/api/favorites');if(!r.ok)return;const d=await r.json();const saved=d.items.some(g=>g.app_id===appId);favoriteButton.textContent=saved?'★ Remover dos favoritos':'☆ Adicionar aos favoritos';favoriteButton.dataset.saved=saved?'1':'0';}
+favoriteButton.addEventListener('click',async()=>{const method=favoriteButton.dataset.saved==='1'?'DELETE':'POST';const r=await fetch('/api/favorites/'+appId,{method});if(r.ok)refreshFavorite();});
+refreshFavorite();
 const money=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 fetch('/api/history/'+appId).then(r=>r.json()).then(d=>{
 const rows=d.observations||[];
