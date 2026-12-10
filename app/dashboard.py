@@ -12,7 +12,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import DiscordOutbox, DiscordOutboxState, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
+from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, utcnow, Game, Offer, PriceObservation, Notification, GuildNotification, DashboardFavorite, PriceAlert, GuildPriceAlert, GuildConfig, GuildWatchedGame, GuildPriceAlert, GuildPriceChangePreference, GuildPriceChangeNotification
 from app.repository import stats
 
 router = APIRouter()
@@ -416,6 +416,7 @@ async def outbox_page(request: Request):
     body = header("outbox") + """
 <section><h1>Fila de entrega Discord</h1><div class="muted">Acompanhe mensagens pendentes, enviadas e isoladas após falhas repetidas.</div></section>
 <div class="stats" id="outbox-stats"><div class="stat"><small>Pendentes</small><strong>—</strong></div><div class="stat"><small>Enviadas</small><strong>—</strong></div><div class="stat"><small>Problemáticas</small><strong>—</strong></div><div class="stat"><small>Máximo de tentativas</small><strong>8</strong></div></div>
+<section><h2>Desempenho dos últimos 30 dias</h2><div class="muted" id="delivery-window">Métricas das tentativas concluídas.</div><div class="table-wrap"><table><thead><tr><th>Servidor</th><th>Tentativas</th><th>Entregues</th><th>Falhas</th><th>Sucesso</th><th>Tempo médio</th></tr></thead><tbody id="guild-metrics"><tr><td colspan="6" class="empty">Carregando métricas…</td></tr></tbody></table></div></section>
 <div class="section-head"><div><h2>Mensagens recentes</h2><div class="muted">Falhas exibem apenas a classe do erro; nenhum conteúdo sensível é mostrado.</div></div><button class="btn" id="refresh">Atualizar</button></div>
 <div class="table-wrap"><table><thead><tr><th>Mensagem</th><th>Destino</th><th>Status</th><th>Tentativas</th><th>Última falha</th><th>Próxima tentativa</th><th>Ação</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="7" class="empty">Carregando…</td></tr></tbody></table></div>
 <div class="foot">Backoff exponencial a partir de 1 minuto, com teto de 6 horas e jitter. Erros permanentes ou 8 tentativas sem sucesso são movidos para Problemáticas. Reprocessar uma mensagem reinicia o contador.</div>
@@ -425,6 +426,8 @@ const date=s=>s?new Date(s).toLocaleString('pt-BR'):'—';
 async function load(){
  const r=await fetch('/api/outbox');if(!r.ok)throw Error();
  const d=await r.json();
+ document.querySelector('#delivery-window').textContent=d.metrics.window_label+' · '+d.metrics.attempts+' tentativas concluídas · '+d.metrics.success_rate+'% de sucesso · '+d.metrics.avg_duration_ms+' ms de duração média';
+ document.querySelector('#guild-metrics').innerHTML=d.by_guild.length?d.by_guild.map(x=>'<tr><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'</td><td>'+x.attempts+'</td><td>'+x.successes+'</td><td>'+x.failures+'</td><td>'+x.success_rate+'%</td><td>'+x.avg_duration_ms+' ms</td></tr>').join(''):'<tr><td colspan="6" class="empty">Ainda não há tentativas concluídas no período.</td></tr>';
  document.querySelector('#outbox-stats').innerHTML=[['Pendentes',d.summary.pending],['Enviadas',d.summary.sent],['Problemáticas',d.summary.dead],['Máximo de tentativas',8]].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+x[1]+'</strong></div>').join('');
  document.querySelector('#outbox-rows').innerHTML=d.items.length?d.items.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong><div class="muted">#'+x.id+' · '+esc(x.dedupe_key)+'</div></td><td>'+esc(x.guild_id===0?'Canal global':'Servidor '+x.guild_id)+'<div class="muted">Canal '+esc(x.channel_id)+'</div></td><td>'+esc(x.status)+'</td><td>'+x.attempts+'</td><td>'+esc(x.last_error||'—')+'</td><td>'+date(x.next_attempt_at)+'</td><td>'+(x.status==='dead'?'<button class="btn primary" data-retry="'+x.id+'">Reprocessar</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="7" class="empty">Nenhuma mensagem na fila.</td></tr>';
 }
@@ -449,6 +452,10 @@ async def api_outbox(request: Request):
             counts[status] = await session.scalar(
                 select(func.count(DiscordOutbox.id)).where(DiscordOutbox.status == status)
             ) or 0
+        cutoff = utcnow() - __import__("datetime").timedelta(days=30)
+        attempts = (await session.execute(
+            select(DiscordOutboxAttempt).where(DiscordOutboxAttempt.attempted_at >= cutoff)
+        )).scalars().all()
         rows = (await session.execute(
             select(DiscordOutbox, DiscordOutboxState)
             .outerjoin(DiscordOutboxState, DiscordOutboxState.outbox_id == DiscordOutbox.id)
@@ -469,7 +476,35 @@ async def api_outbox(request: Request):
             "next_attempt_at": state.next_attempt_at.isoformat() if state and state.next_attempt_at else None,
             "title": title,
         })
-    return {"summary": counts, "items": items}
+    total_attempts = len(attempts)
+    successes = sum(1 for attempt in attempts if attempt.outcome == "success")
+    failures = sum(1 for attempt in attempts if attempt.outcome == "failure")
+    avg_duration = round(sum(a.duration_ms for a in attempts) / total_attempts) if total_attempts else 0
+    grouped = {}
+    for attempt in attempts:
+        group = grouped.setdefault(attempt.guild_id, {"guild_id": attempt.guild_id, "attempts": 0, "successes": 0, "failures": 0, "duration_total": 0})
+        group["attempts"] += 1
+        group["duration_total"] += attempt.duration_ms
+        if attempt.outcome == "success":
+            group["successes"] += 1
+        elif attempt.outcome == "failure":
+            group["failures"] += 1
+    by_guild = []
+    for group in grouped.values():
+        group["success_rate"] = round(group["successes"] / group["attempts"] * 100, 1) if group["attempts"] else 0
+        group["avg_duration_ms"] = round(group["duration_total"] / group["attempts"]) if group["attempts"] else 0
+        del group["duration_total"]
+        by_guild.append(group)
+    by_guild.sort(key=lambda x: x["attempts"], reverse=True)
+    return {
+        "summary": counts, "items": items, "by_guild": by_guild,
+        "metrics": {
+            "window_label": "Últimos 30 dias",
+            "attempts": total_attempts, "successes": successes, "failures": failures,
+            "success_rate": round(successes / total_attempts * 100, 1) if total_attempts else 0,
+            "avg_duration_ms": avg_duration,
+        },
+    }
 
 
 @router.post("/api/outbox/{outbox_id}/retry")
