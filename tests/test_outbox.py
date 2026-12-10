@@ -5,7 +5,7 @@ from sqlalchemy import UniqueConstraint
 from app.models import DiscordOutbox
 from app.outbox import (
     build_guild_price_alert_payload, build_guild_promotion_payload,
-    build_guild_price_change_payload, enqueue_guild_price_alert,
+    build_guild_price_change_payload, enqueue_guild_price_alert, enqueue_legacy_promotion,
     enqueue_guild_promotion, enqueue_guild_price_change,
 )
 
@@ -148,3 +148,38 @@ def test_enqueue_price_change_creates_durable_marker_and_outbox():
     assert len(session.added) == 2
     assert session.added[0].event_id == 55
     assert session.added[1].dedupe_key == "guild-price-change:77:55"
+
+
+
+def test_legacy_promotion_is_enqueued_without_guild_config():
+    session = FakeSession()
+    item = {
+        "name": "Example Game", "app_id": 123,
+        "store_url": "https://store.steampowered.com/app/123/",
+        "final_cents": 499, "original_cents": 999, "discount_percent": 50,
+        "header_image": None,
+    }
+    queued = asyncio.run(enqueue_legacy_promotion(session, 888, item, True))
+    assert queued is True
+    assert len(session.added) == 2
+    marker, outbox = session.added
+    assert marker.app_id == 123
+    assert marker.offer_key == "123:499:50"
+    assert marker.discord_message_id is None
+    assert outbox.guild_id == 0
+    assert outbox.channel_id == 888
+    assert outbox.dedupe_key == "legacy-promotion:123:123:499:50"
+    assert '"notification_type": "legacy_promotion"' in outbox.payload
+
+
+def test_legacy_promotion_does_not_enqueue_existing_notification():
+    session = FakeSession(existing_id=7)
+    item = {
+        "name": "Example Game", "app_id": 123,
+        "store_url": "https://store.steampowered.com/app/123/",
+        "final_cents": 499, "original_cents": 999, "discount_percent": 50,
+        "header_image": None,
+    }
+    queued = asyncio.run(enqueue_legacy_promotion(session, 888, item))
+    assert queued is False
+    assert session.added == []
