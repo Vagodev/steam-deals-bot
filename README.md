@@ -41,10 +41,19 @@ Os valores e o histórico refletem somente o que o scanner observou desde sua in
 - Clique no nome de um jogo na listagem de ofertas para abrir `/game/{app_id}` e visualizar as observações de preço coletadas pelo bot.
 - Datas de promoções são informadas pela documentação Steamworks e podem mudar; eventos ainda sem data confirmada não recebem contagem regressiva.
 
+## Segurança do dashboard
+- Não existe senha administrativa padrão: defina `DASHBOARD_USERNAME` e uma `DASHBOARD_PASSWORD` forte no ambiente. Se a senha estiver vazia, o login fica desabilitado.
+- Defina `SESSION_SECRET` com pelo menos 32 caracteres aleatórios e exclusivos. Se omitido, o processo gera um segredo aleatório para aquela execução; sessões anteriores deixam de valer após reiniciar.
+- Em produção com HTTPS, use `COOKIE_SECURE=true`. O cookie de sessão é HTTP-only, SameSite Strict, tem validade máxima de 12 horas e usa um nome próprio. Para desenvolvimento local em HTTP, `COOKIE_SECURE=false` pode ser usado.
+- O login limita a 5 tentativas por IP em uma janela de 15 minutos. O contador é mantido em memória por processo; reiniciar ou escalar para várias instâncias reinicia/divide essa limitação.
+- Requisições que alteram estado (POST/PUT/PATCH/DELETE) exigem Origin ou Referer correspondente ao Host, bloqueando requisições cross-origin. O logout é realizado por POST.
+- Configure a senha e o segredo de sessão fora do repositório. Nunca coloque credenciais reais no `.env.example`, no GitHub ou em logs.
+
 ## Rodar localmente
-1. Copie `.env.example` para `.env` e preencha as credenciais.
-2. Execute `docker compose up --build`.
-3. Acesse `http://localhost:8000`.
+1. Copie `.env.example` para `.env`; defina uma senha administrativa forte e gere um `SESSION_SECRET` aleatório com pelo menos 32 caracteres. Para gerar, use `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Para execução local em HTTP, mantenha `COOKIE_SECURE=false`; em produção com HTTPS, configure `COOKIE_SECURE=true`.
+3. Execute `docker compose up --build`.
+4. Acesse `http://localhost:8000`.
 
 ## Railway
 1. Crie um projeto em https://railway.com/.
