@@ -51,6 +51,9 @@ def build_embed(item, historical_low=False):
     )
     embed.add_field(name="Preço promocional", value=f"**{brl(item['final_cents'])}**", inline=True)
     embed.add_field(name="Preço original", value=brl(item["original_cents"]), inline=True)
+    categories = item.get("categories") or []
+    if categories:
+        embed.add_field(name="🎮 Categoria", value=" · ".join(str(x) for x in categories[:4]), inline=False)
     if item.get("header_image"):
         embed.set_image(url=item["header_image"])
     embed.set_footer(text="Steam Deals Bot · Promoções automáticas · Confira na Steam")
