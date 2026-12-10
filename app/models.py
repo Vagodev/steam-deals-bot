@@ -12,6 +12,7 @@ class Game(Base):
     name: Mapped[str] = mapped_column(String(300), index=True)
     header_image: Mapped[str | None] = mapped_column(Text, nullable=True)
     store_url: Mapped[str] = mapped_column(Text)
+    categories: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     offers = relationship("Offer", back_populates="game")
 
