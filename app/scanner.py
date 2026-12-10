@@ -210,13 +210,17 @@ async def _scan_once_unlocked():
                 for item in free_items:
                     game = await session.get(Game, item["app_id"])
                     if game is None:
+                        import json
                         game = Game(app_id=item["app_id"], name=item["name"],
-                                    header_image=item["header_image"], store_url=item["store_url"])
+                                    header_image=item["header_image"], store_url=item["store_url"],
+                                    categories=json.dumps(item.get("categories") or [], ensure_ascii=False))
                         session.add(game)
                     else:
                         game.name = item["name"]
                         game.header_image = item["header_image"]
                         game.store_url = item["store_url"]
+                        import json
+                        game.categories = json.dumps(item.get("categories") or [], ensure_ascii=False)
                     observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
