@@ -202,7 +202,7 @@ async def _scan_once_unlocked():
                         game.store_url = item["store_url"]
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
-                        ends_at=item.get("ends_at"), observed_at=utcnow(),
+                        original_cents=item.get("original_cents", 0), ends_at=item.get("ends_at"), observed_at=utcnow(),
                     ))
                     for config in guild_configs:
                         await enqueue_guild_free_promotion(session, config, item)
