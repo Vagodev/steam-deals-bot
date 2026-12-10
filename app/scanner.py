@@ -9,7 +9,7 @@ from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAle
 from app.steam import SteamClient
 from app.repository import save_offer, should_notify, record_notification, offer_key
 from app.discord_bot import bot, build_embed, brl
-from app.health import scan_started, scan_completed, scan_failed, scan_stopped
+from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
 
 log = logging.getLogger(__name__)
 
@@ -193,11 +193,13 @@ async def scan_once():
                 items[x["app_id"]] = x
         except Exception:
             log.exception("Falha na vitrine de ofertas")
+            await record_operational_event("steam", "featured_specials_failed", "A vitrine de ofertas da Steam falhou.", "warning")
         try:
             for x in await steam.paginated_specials():
                 items[x["app_id"]] = x
         except Exception:
             log.exception("Falha na busca paginada")
+            await record_operational_event("steam", "paginated_specials_failed", "A busca paginada de ofertas da Steam falhou.", "warning")
 
         sent = 0
         channel_cache = {}
@@ -279,6 +281,7 @@ async def scan_once():
             await session.commit()
 
         log.info("Ciclo: %s ofertas encontradas, %s alertas enviados para canais configurados", len(items), sent)
+        await record_operational_event("scanner", "cycle_completed", f"Ciclo concluído: {len(items)} ofertas encontradas e {sent} mensagens enviadas.")
         return {"found": len(items), "sent": sent}
     finally:
         await steam.close()
@@ -287,14 +290,17 @@ async def scanner_loop():
     try:
         while True:
             scan_started()
+            await record_operational_event("scanner", "cycle_started", "O scanner iniciou um novo ciclo.")
             cycle_started = time.monotonic()
             try:
                 result = await scan_once()
                 scan_completed(result, time.monotonic() - cycle_started)
+                await record_operational_event("scanner", "cycle_summary", f"Ciclo finalizado em {time.monotonic() - cycle_started:.1f}s; {result.get('found', 0)} ofertas encontradas.", "info")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 scan_failed(exc)
+                await record_operational_event("scanner", "cycle_failed", "O ciclo do scanner terminou com erro.", "error")
                 log.exception("Erro no ciclo de monitoramento")
             await asyncio.sleep(settings.scan_interval_seconds)
     finally:
