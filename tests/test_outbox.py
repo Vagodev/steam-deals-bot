@@ -254,7 +254,7 @@ def test_outbox_diagnostic_flags_repeated_unknown_failures():
 def test_outbox_error_code_preserves_discord_http_status():
     import discord
     from app.outbox import outbox_error_code
-    error = discord.HTTPException(type("Response", (), {"status": 429})(), "rate limited")
+    error = discord.HTTPException(type("Response", (), {"status": 429, "reason": "Too Many Requests"})(), "rate limited")
     assert outbox_error_code(error) == "HTTPException_429"
 
 
