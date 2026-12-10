@@ -194,3 +194,10 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - A classe NotFound não prova que o canal foi excluído: também pode indicar que o destino está inacessível ao bot. As evidências históricas não substituem uma verificação ao vivo das permissões.
 - A API autenticada GET /api/outbox/diagnostics fornece os diagnósticos agregados. As evidências começam a ser acumuladas após a implantação do registro de tentativas; a janela exibida é de 30 dias.
 - O botão **Verificar canais agora** consulta ao vivo as permissões efetivas de cada canal configurado: visualizar canal, enviar mensagens (ou enviar em threads) e incorporar links. A verificação é somente leitura, não altera permissões e informa separadamente canais inexistentes, inacessíveis ou associados ao servidor errado. O endpoint autenticado é `GET /api/outbox/channel-permissions`.
+
+
+### Histórico de disponibilidade dos canais
+- Cada execução manual de **Verificar canais agora** grava um snapshot por canal configurado na tabela `channel_permission_checks`.
+- O painel agrupa snapshots em incidentes: início na primeira verificação com falha e fim na primeira verificação posterior com sucesso.
+- A duração é estimada entre verificações observadas, não uma medição contínua; não há histórico retroativo anterior à implantação desta versão.
+- API autenticada: `GET /api/outbox/channel-permission-history`. A tabela nova é criada pelo `create_all()`, sem alterar colunas existentes.
