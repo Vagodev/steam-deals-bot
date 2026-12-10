@@ -108,6 +108,8 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - Limites padrão: scanner atrasado após 2 intervalos de coleta, 3 erros consecutivos e 120 segundos de tolerância para conexão Discord.
 - O multiplicador de atraso aceita 1 a 10; o limite de erros aceita 1 a 20; a tolerância Discord aceita 30 a 1800 segundos.
 - Alertas ativos são deduplicados e passam para resolvidos automaticamente quando a condição deixa de existir. A página mostra até 100 ocorrências recentes.
+- É possível marcar alertas individualmente ou em conjunto como lidos. O estado de leitura fica em uma tabela separada, sem alterar a estrutura das tabelas de alertas já existentes; uma nova recorrência volta a ficar não lida.
+- O scanner recebe tolerância durante a inicialização: o primeiro ciclo só é considerado atrasado quando ultrapassa o prazo contado do início do ciclo (ou do processo, se a tarefa nem chegou a iniciar).
 - Os alertas são internos ao dashboard. Não enviam mensagens para servidores Discord.
 - O monitor começa a avaliar após a implantação e cria as tabelas novas automaticamente pelo `create_all()`.
 
