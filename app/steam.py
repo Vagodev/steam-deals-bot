@@ -48,6 +48,7 @@ class SteamClient:
                 "is_free": price == 0,
                 "header_image": item.get("large_capsule") or item.get("header_image") or item.get("tiny_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                 "store_url": f"https://store.steampowered.com/app/{app_id}/",
+                "categories": [str(x.get("description", "")).strip() for x in item.get("categories", []) if isinstance(x, dict) and x.get("description")],
             }
         except (TypeError, ValueError):
             return None
@@ -318,6 +319,7 @@ class SteamClient:
                     "original_cents": int(price.get("initial", 0) or 0),
                     "final_cents": 0, "discount_percent": 100, "is_free": True,
                     "kind": kind, "ends_at": ends_at,
+                    "categories": [str(x.get("description", "")).strip() for x in data.get("genres", []) if isinstance(x, dict) and x.get("description")],
                     "header_image": data.get("header_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                     "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 })
@@ -356,5 +358,6 @@ class SteamClient:
         return self.normalize({
             "id": app_id, "name": data.get("name"), "final_price": p.get("final"),
             "original_price": p.get("initial"), "discount_percent": p.get("discount_percent"),
-            "header_image": data.get("header_image")
+            "header_image": data.get("header_image"),
+            "categories": data.get("genres", []),
         })
