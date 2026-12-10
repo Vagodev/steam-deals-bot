@@ -25,11 +25,17 @@ async def main():
     try:
         async with httpx.AsyncClient(
             timeout=30,
-            headers={"User-Agent": "SteamDealsBot/1.0 (Discord deals notifier)"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Referer": "https://store.steampowered.com/specials/",
+                "X-Requested-With": "XMLHttpRequest",
+            },
             follow_redirects=True,
         ) as probe:
             response = await probe.get(endpoint, params=params)
             diagnostics.append(f"Steam HTTP status: {response.status_code}")
+            diagnostics.append(f"Final URL: {response.url}")
+            diagnostics.append(f"Redirects: {len(response.history)}")
             diagnostics.append(f"Content-Type: {response.headers.get('content-type', 'missing')}")
             print(diagnostics[-2])
             print(diagnostics[-1])
