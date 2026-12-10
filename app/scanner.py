@@ -295,7 +295,6 @@ async def scanner_loop():
             try:
                 result = await scan_once()
                 scan_completed(result, time.monotonic() - cycle_started)
-                await record_operational_event("scanner", "cycle_summary", f"Ciclo finalizado em {time.monotonic() - cycle_started:.1f}s; {result.get('found', 0)} ofertas encontradas.", "info")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
