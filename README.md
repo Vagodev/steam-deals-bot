@@ -176,3 +176,11 @@ As tabelas `guild_configs` e `guild_notifications` são criadas automaticamente 
 - A página mostra tentativas, classe da última falha e horário previsto da próxima tentativa, sem exibir payloads nem exceções completas.
 - Um administrador pode reprocessar manualmente uma mensagem problemática. Isso reinicia o contador e a agenda, preservando a chave de deduplicação original.
 - O estado de agendamento fica em uma tabela nova `discord_outbox_state`; a tabela existente `discord_outbox` não recebe novas colunas. A tabela é criada automaticamente pelo `create_all()`.
+
+
+### Métricas de entrega Discord
+- A página `/outbox` apresenta o desempenho das tentativas concluídas nos últimos 30 dias: taxa de sucesso, falhas e duração média.
+- O detalhamento por servidor separa canal global legado, sucessos, falhas, taxa de sucesso e tempo médio.
+- Cada tentativa concluída gera um registro em `discord_outbox_attempts`; resultados não são inferidos apenas pelo estado atual da fila.
+- Tentativas interrompidas abruptamente antes de registrar o resultado não entram nas métricas de sucesso/falha. O agendamento e os estados pendentes continuam sendo controlados pela Outbox.
+- Métricas começam a ser acumuladas após a implantação desta versão; não há reconstrução retroativa confiável das tentativas anteriores.
