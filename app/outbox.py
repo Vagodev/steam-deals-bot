@@ -5,7 +5,7 @@ import discord
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import DiscordOutbox, GuildConfig, GuildNotification, GuildPriceChangeNotification, utcnow
+from app.models import DiscordOutbox, GuildConfig, GuildNotification, GuildPriceChangeNotification, Notification, utcnow
 from app.discord_bot import bot, brl
 
 log = logging.getLogger(__name__)
@@ -140,6 +140,44 @@ async def enqueue_guild_price_change(session, config, item, event):
     return await _enqueue_payload(session, dedupe_key, config, payload)
 
 
+async def enqueue_legacy_promotion(session, channel_id, item, historical_low=False):
+    """Enfileira a notificação do canal global legado sem depender do Discord estar online."""
+    from app.repository import offer_key
+
+    key = offer_key(item)
+    exists = await session.scalar(
+        select(Notification.id).where(
+            Notification.app_id == item["app_id"],
+            Notification.offer_key == key,
+        ).limit(1)
+    )
+    if exists:
+        return False
+
+    dedupe_key = f"legacy-promotion:{item['app_id']}:{key}"
+    if await session.scalar(
+        select(DiscordOutbox.id).where(DiscordOutbox.dedupe_key == dedupe_key)
+    ):
+        return False
+
+    marker = Notification(
+        app_id=item["app_id"],
+        offer_key=key,
+        discord_message_id=None,
+    )
+    session.add(marker)
+    await session.flush()
+    payload = build_guild_promotion_payload(item, historical_low)
+    payload["notification_type"] = "legacy_promotion"
+    payload["notification_id"] = marker.id
+    return await _enqueue_payload(
+        session,
+        dedupe_key,
+        type("LegacyDestination", (), {"guild_id": 0, "channel_id": channel_id})(),
+        payload,
+    )
+
+
 async def enqueue_guild_price_alert(session, alert, config, item):
     """Persiste intenção de entrega na mesma transação que aciona o alerta."""
     dedupe_key = f"guild-price-alert:{alert.id}"
@@ -195,16 +233,20 @@ async def deliver_pending_outbox(limit=100):
     delivered = 0
     for item in pending:
         try:
-            # Respeita pausa e canal mais recente do servidor antes da entrega.
+            # O destino legado usa guild_id=0 e não depende de GuildConfig.
+            # Destinos por servidor respeitam pausa e canal atualmente configurado.
             async with SessionLocal() as session:
-                config = await session.get(GuildConfig, item["guild_id"])
                 row = await session.get(DiscordOutbox, item["id"])
-                if config is None or not config.notifications_enabled or row is None:
+                if row is None or row.status != "pending":
                     continue
-                if row.channel_id != config.channel_id:
-                    row.channel_id = config.channel_id
-                    await session.commit()
-                item["channel_id"] = config.channel_id
+                if item["guild_id"] != 0:
+                    config = await session.get(GuildConfig, item["guild_id"])
+                    if config is None or not config.notifications_enabled:
+                        continue
+                    if row.channel_id != config.channel_id:
+                        row.channel_id = config.channel_id
+                        await session.commit()
+                    item["channel_id"] = config.channel_id
 
             channel = await _resolve_channel(item["channel_id"])
             if channel is None:
@@ -246,6 +288,11 @@ async def deliver_pending_outbox(limit=100):
                             marker.sent_at = utcnow()
                     elif notification_type == "guild_price_change" and notification_id:
                         marker = await session.get(GuildPriceChangeNotification, notification_id)
+                        if marker is not None:
+                            marker.discord_message_id = str(message.id)
+                            marker.sent_at = utcnow()
+                    elif notification_type == "legacy_promotion" and notification_id:
+                        marker = await session.get(Notification, notification_id)
                         if marker is not None:
                             marker.discord_message_id = str(message.id)
                             marker.sent_at = utcnow()
