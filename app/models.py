@@ -127,3 +127,35 @@ class WatchPriceEvent(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     game = relationship("Game")
+
+
+class GuildWatchedGame(Base):
+    """Jogos acompanhados por servidor para alertas de variação de preço."""
+    __tablename__ = "guild_watched_games"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    app_id: Mapped[int] = mapped_column(ForeignKey("games.app_id"), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("guild_id", "app_id", name="uq_guild_watched_game"),)
+
+
+class GuildPriceChangePreference(Base):
+    """Preferências independentes de variação de preço por servidor."""
+    __tablename__ = "guild_price_change_preferences"
+    guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    notify_drops: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notify_new_lows: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notify_rises: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    min_change_percent: Mapped[float] = mapped_column(Integer, default=1, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GuildPriceChangeNotification(Base):
+    """Deduplicação do envio de cada evento de preço por servidor."""
+    __tablename__ = "guild_price_change_notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    event_id: Mapped[int] = mapped_column(ForeignKey("watch_price_events.id"), index=True, nullable=False)
+    discord_message_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("guild_id", "event_id", name="uq_guild_price_change_event"),)
