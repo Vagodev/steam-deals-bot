@@ -1,11 +1,12 @@
 import json
 import logging
+from datetime import timedelta
 
 import discord
-from sqlalchemy import select
+from sqlalchemy import select, or_
 
 from app.db import SessionLocal
-from app.models import DiscordOutbox, GuildConfig, GuildNotification, GuildPriceChangeNotification, Notification, utcnow
+from app.models import DiscordOutbox, DiscordOutboxState, GuildConfig, GuildNotification, GuildPriceChangeNotification, Notification, utcnow
 from app.discord_bot import bot, brl
 
 log = logging.getLogger(__name__)
@@ -214,71 +215,112 @@ async def _resolve_channel(channel_id):
     return channel
 
 
+OUTBOX_MAX_ATTEMPTS = 8
+OUTBOX_BASE_BACKOFF_SECONDS = 60
+OUTBOX_MAX_BACKOFF_SECONDS = 6 * 60 * 60
+
+
+def outbox_backoff_seconds(attempts: int, item_id: int = 0) -> int:
+    """Backoff exponencial limitado, com jitter determinístico por item/tentativa."""
+    exponent = max(0, min(int(attempts) - 1, 20))
+    base = min(OUTBOX_MAX_BACKOFF_SECONDS, OUTBOX_BASE_BACKOFF_SECONDS * (2 ** exponent))
+    # Jitter estável evita sincronizar milhares de mensagens após uma indisponibilidade.
+    jitter_percent = (abs(hash((int(item_id), int(attempts)))) % 21) - 10
+    return max(1, min(OUTBOX_MAX_BACKOFF_SECONDS, int(base * (1 + jitter_percent / 100))))
+
+
+def is_permanent_outbox_error(exc: Exception) -> bool:
+    """Erros de destino/permissão e payload inválido não melhoram com repetição."""
+    if isinstance(exc, (discord.Forbidden, discord.NotFound, discord.InvalidArgument, json.JSONDecodeError)):
+        return True
+    if isinstance(exc, discord.HTTPException):
+        status = getattr(exc, "status", 0)
+        return 400 <= status < 500 and status != 429
+    return False
+
+
 async def deliver_pending_outbox(limit=100):
-    """Entrega itens persistidos; falhas permanecem pendentes para o próximo ciclo."""
+    """Entrega itens elegíveis; aplica backoff e move falhas permanentes para dead-letter."""
+    now = utcnow()
     async with SessionLocal() as session:
         rows = (await session.execute(
             select(DiscordOutbox)
-            .where(DiscordOutbox.status == "pending")
+            .outerjoin(DiscordOutboxState, DiscordOutboxState.outbox_id == DiscordOutbox.id)
+            .where(
+                DiscordOutbox.status == "pending",
+                or_(
+                    DiscordOutboxState.outbox_id.is_(None),
+                    DiscordOutboxState.next_attempt_at.is_(None),
+                    DiscordOutboxState.next_attempt_at <= now,
+                ),
+            )
             .order_by(DiscordOutbox.created_at, DiscordOutbox.id)
             .limit(limit)
         )).scalars().all()
         pending = [{
-            "id": row.id,
-            "guild_id": row.guild_id,
-            "channel_id": row.channel_id,
+            "id": row.id, "guild_id": row.guild_id, "channel_id": row.channel_id,
             "payload": row.payload,
         } for row in rows]
 
     delivered = 0
     for item in pending:
+        payload = None
         try:
-            # O destino legado usa guild_id=0 e não depende de GuildConfig.
-            # Destinos por servidor respeitam pausa e canal atualmente configurado.
             async with SessionLocal() as session:
                 row = await session.get(DiscordOutbox, item["id"])
                 if row is None or row.status != "pending":
                     continue
+                state = await session.get(DiscordOutboxState, row.id)
+                if state is None:
+                    state = DiscordOutboxState(outbox_id=row.id)
+                    session.add(state)
+                attempt_number = row.attempts + 1
+                state.last_attempt_at = utcnow()
+                # Se o processo cair durante o envio, a mesma mensagem não será repetida imediatamente.
+                state.next_attempt_at = state.last_attempt_at + timedelta(
+                    seconds=outbox_backoff_seconds(attempt_number, row.id)
+                )
+                row.attempts = attempt_number
                 if item["guild_id"] != 0:
                     config = await session.get(GuildConfig, item["guild_id"])
                     if config is None or not config.notifications_enabled:
+                        state.next_attempt_at = None
+                        await session.commit()
                         continue
                     if row.channel_id != config.channel_id:
                         row.channel_id = config.channel_id
-                        await session.commit()
-                    item["channel_id"] = config.channel_id
+                        item["channel_id"] = config.channel_id
+                await session.commit()
 
             channel = await _resolve_channel(item["channel_id"])
             if channel is None:
                 raise RuntimeError("channel_unavailable")
             payload = json.loads(item["payload"])
             embed = discord.Embed(
-                title=payload["title"],
-                url=payload["url"],
+                title=payload["title"], url=payload["url"],
                 description=payload["description"],
                 color=payload.get("color", 0x57F287),
             )
             for field in payload.get("fields", []):
-                embed.add_field(
-                    name=field["name"],
-                    value=field["value"],
-                    inline=field.get("inline", False),
-                )
+                embed.add_field(name=field["name"], value=field["value"], inline=field.get("inline", False))
             if payload.get("thumbnail"):
                 embed.set_thumbnail(url=payload["thumbnail"])
             if payload.get("image"):
                 embed.set_image(url=payload["image"])
-            footer = payload.get("footer") or "Steam Deals Bot • Alerta personalizado"
-            embed.set_footer(text=footer)
+            embed.set_footer(text=payload.get("footer") or "Steam Deals Bot • Alerta personalizado")
             message = await channel.send(embed=embed)
 
             async with SessionLocal() as session:
                 row = await session.get(DiscordOutbox, item["id"])
+                state = await session.get(DiscordOutboxState, item["id"])
                 if row is not None and row.status == "pending":
                     row.status = "sent"
                     row.discord_message_id = str(message.id)
                     row.sent_at = utcnow()
                     row.last_error = None
+                    if state is not None:
+                        state.next_attempt_at = None
+                        state.dead_at = None
                     notification_type = payload.get("notification_type")
                     notification_id = payload.get("notification_id")
                     if notification_type == "guild_promotion" and notification_id:
@@ -299,11 +341,24 @@ async def deliver_pending_outbox(limit=100):
                     await session.commit()
                     delivered += 1
         except Exception as exc:
-            log.exception("Falha ao entregar item pendente do outbox %s.", item["id"])
+            log.warning("Falha na tentativa %s da Outbox %s (%s).", item.get("id"), item["id"], type(exc).__name__)
             async with SessionLocal() as session:
                 row = await session.get(DiscordOutbox, item["id"])
+                state = await session.get(DiscordOutboxState, item["id"])
                 if row is not None and row.status == "pending":
-                    row.attempts += 1
+                    if state is None:
+                        state = DiscordOutboxState(outbox_id=row.id)
+                        session.add(state)
+                    permanent = is_permanent_outbox_error(exc)
+                    exhausted = row.attempts >= OUTBOX_MAX_ATTEMPTS
+                    if permanent or exhausted:
+                        row.status = "dead"
+                        state.dead_at = utcnow()
+                        state.next_attempt_at = None
+                    else:
+                        state.next_attempt_at = utcnow() + timedelta(
+                            seconds=outbox_backoff_seconds(row.attempts, row.id)
+                        )
                     row.last_error = type(exc).__name__[:300]
                     await session.commit()
     return delivered
