@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import time
+from datetime import timedelta
 import discord
 from sqlalchemy import select, desc, text, delete
 from app.config import settings
@@ -128,6 +130,30 @@ async def _notify_guild_price_change(session, item, event, channel_cache=None):
     return queued
 
 
+async def _enrich_popular_tags(session, steam, item):
+    """Carrega tags uma vez por jogo e conserva o resultado por 30 dias."""
+    game = await session.get(Game, item["app_id"])
+    if game is not None:
+        try:
+            stored = json.loads(game.popular_tags or "[]")
+        except (TypeError, ValueError):
+            stored = []
+        if stored:
+            item["popular_tags"] = stored
+            return stored
+        checked_at = game.popular_tags_checked_at
+        if checked_at and utcnow() - checked_at < timedelta(days=30):
+            item["popular_tags"] = []
+            return []
+
+    tags = await steam.popular_tags(item["app_id"])
+    item["popular_tags"] = tags
+    if game is not None:
+        game.popular_tags = json.dumps(tags, ensure_ascii=False)
+        game.popular_tags_checked_at = utcnow()
+    return tags
+
+
 async def _scan_once_unlocked():
     steam = SteamClient()
     try:
@@ -188,6 +214,7 @@ async def _scan_once_unlocked():
                 await session.execute(delete(CurrentFreePromotion))
 
             for item in items.values():
+                await _enrich_popular_tags(session, steam, item)
                 _, is_low = await save_offer(session, item)
                 # save_offer faz flush do jogo antes de inserir a linha com FK.
                 if sources_ok == 2:
@@ -208,12 +235,15 @@ async def _scan_once_unlocked():
 
             if free_source_ok:
                 for item in free_items:
+                    await _enrich_popular_tags(session, steam, item)
                     game = await session.get(Game, item["app_id"])
                     if game is None:
                         import json
                         game = Game(app_id=item["app_id"], name=item["name"],
                                     header_image=item["header_image"], store_url=item["store_url"],
-                                    categories=json.dumps(item.get("categories") or [], ensure_ascii=False))
+                                    categories=json.dumps(item.get("categories") or [], ensure_ascii=False),
+                                    popular_tags=json.dumps(item.get("popular_tags") or [], ensure_ascii=False),
+                                    popular_tags_checked_at=utcnow())
                         session.add(game)
                     else:
                         game.name = item["name"]
@@ -224,6 +254,9 @@ async def _scan_once_unlocked():
                         categories = item.get("categories") or []
                         if categories:
                             game.categories = json.dumps(categories, ensure_ascii=False)
+                        if item.get("popular_tags"):
+                            game.popular_tags = json.dumps(item["popular_tags"], ensure_ascii=False)
+                            game.popular_tags_checked_at = utcnow()
                     observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
