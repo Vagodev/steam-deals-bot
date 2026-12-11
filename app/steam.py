@@ -6,6 +6,7 @@ from app.config import settings
 
 BASE = "https://store.steampowered.com"
 log = logging.getLogger(__name__)
+APPDETAILS_MIN_INTERVAL_SECONDS = 1.6  # margem abaixo de 200 requisições por 5 minutos
 
 class SteamClient:
     def __init__(self):
@@ -14,6 +15,8 @@ class SteamClient:
         self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
         self._steamspy_last_request = 0.0
+        self._appdetails_lock = asyncio.Lock()
+        self._appdetails_last_request = 0.0
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -351,6 +354,22 @@ class SteamClient:
         )
         return list(found.values())
 
+    async def _appdetails_payload(self, app_id):
+        """Fetch appdetails through one conservative, process-wide client limiter."""
+        async with self._appdetails_lock:
+            loop = asyncio.get_running_loop()
+            wait = APPDETAILS_MIN_INTERVAL_SECONDS - (loop.time() - self._appdetails_last_request)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._appdetails_last_request = loop.time()
+            response = await self.client.get(f"{BASE}/api/appdetails", params={
+                "appids": app_id,
+                "cc": settings.steam_country,
+                "l": settings.steam_language,
+            })
+            response.raise_for_status()
+        return response.json()
+
     async def free_promotions(self, max_items=60):
         """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""
         import re
@@ -375,12 +394,8 @@ class SteamClient:
         promotions = []
         for app_id in list(found)[:max_items]:
             try:
-                response = await self.client.get(f"{BASE}/api/appdetails", params={
-                    "appids": app_id, "cc": settings.steam_country,
-                    "l": settings.steam_language,
-                })
-                response.raise_for_status()
-                entry = response.json().get(str(app_id), {})
+                payload = await self._appdetails_payload(app_id)
+                entry = payload.get(str(app_id), {})
                 if not entry.get("success"):
                     continue
                 data = entry.get("data", {})
@@ -447,11 +462,8 @@ class SteamClient:
         } for x in r.json().get("items", [])]
 
     async def app_details(self, app_id):
-        r = await self.client.get(f"{BASE}/api/appdetails", params={
-            "appids": app_id, "cc": settings.steam_country, "l": settings.steam_language
-        })
-        r.raise_for_status()
-        entry = r.json().get(str(app_id), {})
+        payload = await self._appdetails_payload(app_id)
+        entry = payload.get(str(app_id), {})
         if not entry.get("success"):
             return None
         data = entry.get("data", {})
