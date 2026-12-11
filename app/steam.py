@@ -11,6 +11,7 @@ class SteamClient:
     def __init__(self):
         self.last_crawl_complete = True
         self._popular_tags_cache = {}
+        self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
         self._steamspy_last_request = 0.0
         self.client = httpx.AsyncClient(
@@ -36,10 +37,21 @@ class SteamClient:
             response = await self.client.get("https://steamspy.com/api.php", params={
                 "request": "appdetails", "appid": app_id,
             })
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError:
+                log.warning(
+                    "SteamSpy respondeu HTTP %s para marcadores do AppID %s.",
+                    response.status_code, app_id,
+                )
+                raise
         payload = response.json()
         raw_tags = payload.get("tags") if isinstance(payload, dict) else None
         if not isinstance(raw_tags, dict):
+            log.info(
+                "SteamSpy respondeu sem dicionário de tags para AppID %s (payload=%s).",
+                app_id, type(payload).__name__,
+            )
             return []
         ranked = sorted(
             (
@@ -58,6 +70,7 @@ class SteamClient:
             return list(self._popular_tags_cache[app_id])
 
         tags = []
+        page_status = "empty"
         try:
             response = await self.client.get(f"{BASE}/app/{app_id}/", params={
                 "cc": settings.steam_country, "l": settings.steam_language,
@@ -73,16 +86,44 @@ class SteamClient:
                     tags.append(label)
                 if len(tags) >= limit:
                     break
+            if tags:
+                self._popular_tags_status[app_id] = "found"
+                log.info("Steam forneceu %s marcadores para AppID %s.", len(tags), app_id)
         except Exception as exc:
-            log.info("Página Steam indisponível para tags do AppID %s (%s); tentando SteamSpy.", app_id, type(exc).__name__)
+            page_status = "error"
+            status_code = (
+                exc.response.status_code
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None
+                else None
+            )
+            log.warning(
+                "Página Steam falhou para marcadores do AppID %s (tipo=%s, HTTP=%s); tentando SteamSpy.",
+                app_id, type(exc).__name__, status_code,
+            )
 
         if not tags:
             try:
                 tags = await self._steamspy_popular_tags(app_id, limit)
                 if tags:
+                    self._popular_tags_status[app_id] = "found"
                     log.info("SteamSpy forneceu %s marcadores para AppID %s.", len(tags), app_id)
+                else:
+                    self._popular_tags_status[app_id] = "empty"
+                    log.info(
+                        "Nenhum marcador disponível para AppID %s: SteamSpy respondeu sem tags utilizáveis (página Steam=%s).",
+                        app_id, page_status,
+                    )
             except Exception as exc:
-                log.warning("Steam e SteamSpy não forneceram marcadores para AppID %s: %s", app_id, type(exc).__name__)
+                self._popular_tags_status[app_id] = "error"
+                status_code = (
+                    exc.response.status_code
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None
+                    else None
+                )
+                log.warning(
+                    "Falha ao obter marcadores do AppID %s: SteamSpy tipo=%s, HTTP=%s; nova tentativa em 1 hora.",
+                    app_id, type(exc).__name__, status_code,
+                )
 
         self._popular_tags_cache[app_id] = tags
         return list(tags)
