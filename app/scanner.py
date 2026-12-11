@@ -259,9 +259,10 @@ async def _scan_once_unlocked():
                 await session.execute(delete(CurrentFreePromotion))
 
             for item in items.values():
-                await _enrich_popular_tags(session, steam, item)
+                # Cria/atualiza o Game antes de enriquecer: assim _enrich_popular_tags
+                # consegue persistir tags e status também para jogos recém-descobertos.
                 _, is_low = await save_offer(session, item)
-                # save_offer faz flush do jogo antes de inserir a linha com FK.
+                await _enrich_popular_tags(session, steam, item)
                 if sources_ok == 2:
                     session.add(CurrentPromotion(
                         app_id=item["app_id"], original_cents=item["original_cents"],
@@ -280,18 +281,21 @@ async def _scan_once_unlocked():
 
             if free_source_ok:
                 for item in free_items:
-                    await _enrich_popular_tags(session, steam, item)
                     game = await session.get(Game, item["app_id"])
                     if game is None:
                         import json
                         game = Game(app_id=item["app_id"], name=item["name"],
                                     header_image=item["header_image"], store_url=item["store_url"],
                                     categories=json.dumps(item.get("categories") or [], ensure_ascii=False),
-                                    popular_tags=json.dumps(item.get("popular_tags") or [], ensure_ascii=False),
-                                    popular_tags_checked_at=utcnow(),
-                                    popular_tags_status="found" if item.get("popular_tags") else "empty")
+                                    popular_tags="[]", popular_tags_checked_at=None,
+                                    popular_tags_status="unknown")
                         session.add(game)
-                    else:
+                        await session.flush()
+                    # O registro já existe antes da consulta, então o status
+                    # found/empty/error e o horário são persistidos corretamente.
+                    await _enrich_popular_tags(session, steam, item)
+                    game = await session.get(Game, item["app_id"])
+                    if game is not None:
                         game.name = item["name"]
                         game.header_image = item["header_image"]
                         game.store_url = item["store_url"]
