@@ -11,6 +11,8 @@ class SteamClient:
     def __init__(self):
         self.last_crawl_complete = True
         self._popular_tags_cache = {}
+        self._steamspy_lock = asyncio.Lock()
+        self._steamspy_last_request = 0.0
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -24,11 +26,38 @@ class SteamClient:
     async def close(self):
         await self.client.aclose()
 
+    async def _steamspy_popular_tags(self, app_id, limit=10):
+        """Fallback de tags comunitárias via SteamSpy, respeitando 1 req/s."""
+        async with self._steamspy_lock:
+            wait = 1.05 - (asyncio.get_running_loop().time() - self._steamspy_last_request)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._steamspy_last_request = asyncio.get_running_loop().time()
+            response = await self.client.get("https://steamspy.com/api.php", params={
+                "request": "appdetails", "appid": app_id,
+            })
+            response.raise_for_status()
+        payload = response.json()
+        raw_tags = payload.get("tags") if isinstance(payload, dict) else None
+        if not isinstance(raw_tags, dict):
+            return []
+        ranked = sorted(
+            (
+                (str(name).strip(), int(votes or 0))
+                for name, votes in raw_tags.items()
+                if str(name).strip()
+            ),
+            key=lambda pair: (-pair[1], pair[0].casefold()),
+        )
+        return [name for name, _votes in ranked[:limit]]
+
     async def popular_tags(self, app_id, limit=10):
-        """Obtém os marcadores populares exibidos na página pública do jogo na Steam."""
+        """Obtém tags da Steam; usa SteamSpy por AppID se a página bloquear/omitir tags."""
         app_id = int(app_id)
         if app_id in self._popular_tags_cache:
             return list(self._popular_tags_cache[app_id])
+
+        tags = []
         try:
             response = await self.client.get(f"{BASE}/app/{app_id}/", params={
                 "cc": settings.steam_country, "l": settings.steam_language,
@@ -36,7 +65,6 @@ class SteamClient:
             response.raise_for_status()
             from bs4 import BeautifulSoup
             soup = BeautifulSoup(response.text, "html.parser")
-            tags = []
             for node in soup.select("a.app_tag"):
                 label = " ".join(node.get_text(" ", strip=True).split())
                 if not label or label == "+" or label.startswith("+"):
@@ -45,12 +73,19 @@ class SteamClient:
                     tags.append(label)
                 if len(tags) >= limit:
                     break
-            self._popular_tags_cache[app_id] = tags
-            return list(tags)
         except Exception as exc:
-            log.warning("Não foi possível obter marcadores populares do AppID %s: %s", app_id, type(exc).__name__)
-            self._popular_tags_cache[app_id] = []
-            return []
+            log.info("Página Steam indisponível para tags do AppID %s (%s); tentando SteamSpy.", app_id, type(exc).__name__)
+
+        if not tags:
+            try:
+                tags = await self._steamspy_popular_tags(app_id, limit)
+                if tags:
+                    log.info("SteamSpy forneceu %s marcadores para AppID %s.", len(tags), app_id)
+            except Exception as exc:
+                log.warning("Steam e SteamSpy não forneceram marcadores para AppID %s: %s", app_id, type(exc).__name__)
+
+        self._popular_tags_cache[app_id] = tags
+        return list(tags)
 
     def normalize(self, item):
         try:
