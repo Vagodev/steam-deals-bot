@@ -282,8 +282,9 @@ async def _scan_once_unlocked():
 
 
 # PostgreSQL session-level advisory lock: serializa o scanner entre processos/replicas.
-# A conexão do lock permanece reservada durante todo o ciclo; o lock é liberado
-# explicitamente no finally e também pelo PostgreSQL se a conexão cair.
+# A conexão é dedicada ao lock durante o ciclo e, após adquiri-lo, é invalidada
+# antes de sair do contexto. Isso força o descarte da sessão física em vez de
+# devolver ao pool uma conexão que possa conservar o advisory lock.
 _SCANNER_ADVISORY_LOCK_KEY = 73190420261210
 
 
@@ -292,11 +293,21 @@ async def scan_once():
         return await _scan_once_unlocked()
 
     async with engine.connect() as lock_connection:
-        acquired = await lock_connection.scalar(
-            text("SELECT pg_try_advisory_lock(:lock_key)"),
-            {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
-        )
-        await lock_connection.commit()
+        try:
+            acquired = await lock_connection.scalar(
+                text("SELECT pg_try_advisory_lock(:lock_key)"),
+                {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+            )
+            await lock_connection.commit()
+        except BaseException:
+            # Se a aquisição teve resultado incerto (ex.: cancelamento ou queda
+            # durante o commit), não reutilize esta sessão pelo pool.
+            try:
+                await lock_connection.invalidate()
+            except Exception:
+                log.exception("Falha ao descartar conexão após erro na aquisição do lock.")
+            raise
+
         if not acquired:
             log.info("Ciclo ignorado: outra instância já mantém o bloqueio do scanner.")
             return {"found": 0, "sent": 0, "skipped": "scanner_lock_held"}
@@ -305,14 +316,22 @@ async def scan_once():
             return await _scan_once_unlocked()
         finally:
             try:
-                await lock_connection.execute(
+                unlocked = await lock_connection.scalar(
                     text("SELECT pg_advisory_unlock(:lock_key)"),
                     {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
                 )
                 await lock_connection.commit()
+                if not unlocked:
+                    log.error("PostgreSQL informou que o lock do scanner não estava nesta sessão ao liberar.")
             except Exception:
-                # Fechar a conexão também libera o advisory lock no PostgreSQL.
                 log.exception("Não foi possível liberar explicitamente o bloqueio do scanner.")
+            finally:
+                # Mesmo que o unlock falhe ou o ciclo seja cancelado, a sessão
+                # física não pode voltar ao pool mantendo um lock de sessão.
+                try:
+                    await lock_connection.invalidate()
+                except Exception:
+                    log.exception("Não foi possível invalidar a conexão que manteve o lock do scanner.")
 
 async def scanner_loop():
     try:
