@@ -9,7 +9,7 @@ def offer_key(item):
 async def save_offer(session: AsyncSession, item):
     game = await session.get(Game, item["app_id"])
     if not game:
-        game = Game(app_id=item["app_id"], name=item["name"], header_image=item["header_image"], store_url=item["store_url"], categories=json.dumps(item.get("categories") or [], ensure_ascii=False))
+        game = Game(app_id=item["app_id"], name=item["name"], header_image=item["header_image"], store_url=item["store_url"], categories=json.dumps(item.get("categories") or [], ensure_ascii=False), popular_tags=json.dumps(item.get("popular_tags") or [], ensure_ascii=False), popular_tags_checked_at=utcnow() if item.get("popular_tags") is not None else None)
         session.add(game)
     else:
         game.name, game.header_image, game.store_url = item["name"], item["header_image"], item["store_url"]
@@ -17,6 +17,9 @@ async def save_offer(session: AsyncSession, item):
         categories = item.get("categories") or []
         if categories:
             game.categories = json.dumps(categories, ensure_ascii=False)
+        if item.get("popular_tags"):
+            game.popular_tags = json.dumps(item["popular_tags"], ensure_ascii=False)
+            game.popular_tags_checked_at = utcnow()
     previous = await session.scalar(select(func.min(PriceObservation.final_cents)).where(PriceObservation.app_id == item["app_id"]))
     is_low = previous is None or item["final_cents"] < previous
     offer = Offer(app_id=item["app_id"], original_cents=item["original_cents"],
