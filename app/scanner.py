@@ -142,14 +142,19 @@ async def _enrich_popular_tags(session, steam, item):
             item["popular_tags"] = stored
             return stored
         checked_at = game.popular_tags_checked_at
-        if checked_at and utcnow() - checked_at < timedelta(days=30):
-            item["popular_tags"] = []
-            return []
+        # Tags encontradas ficam em cache por 30 dias. Resultado vazio/falha
+        # expira em 6 horas para permitir nova tentativa sem martelar a API.
+        if checked_at:
+            cache_ttl = timedelta(days=30) if stored else timedelta(hours=6)
+            if utcnow() - checked_at < cache_ttl:
+                item["popular_tags"] = []
+                return []
 
     tags = await steam.popular_tags(item["app_id"])
     item["popular_tags"] = tags
     if game is not None:
-        game.popular_tags = json.dumps(tags, ensure_ascii=False)
+        if tags:
+            game.popular_tags = json.dumps(tags, ensure_ascii=False)
         game.popular_tags_checked_at = utcnow()
     return tags
 
