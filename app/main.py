@@ -58,6 +58,9 @@ app.add_middleware(
     max_age=12 * 60 * 60,
     session_cookie="steam_deals_session",
 )
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list,
+)
 
 
 @app.middleware("http")
