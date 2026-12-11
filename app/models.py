@@ -15,6 +15,7 @@ class Game(Base):
     categories: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     popular_tags: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     popular_tags_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lowest_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     offers = relationship("Offer", back_populates="game")
 
@@ -278,3 +279,10 @@ class CurrentFreePromotion(Base):
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     game = relationship("Game")
+
+
+class MaintenanceState(Base):
+    """Controle persistente de rotinas periódicas de manutenção."""
+    __tablename__ = "maintenance_state"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(String(120), nullable=False)
