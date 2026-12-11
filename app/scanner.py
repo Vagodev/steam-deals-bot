@@ -144,10 +144,14 @@ async def _enrich_popular_tags(session, steam, item):
             item["popular_tags"] = stored
             return stored
         checked_at = game.popular_tags_checked_at
-        # Tags encontradas ficam em cache por 30 dias. Resultado vazio/falha
-        # expira em 6 horas para permitir nova tentativa sem martelar a API.
+        # Tags encontradas ficam em cache por 30 dias. Resposta válida sem
+        # tags expira em 6 horas; falha HTTP/rede expira em 1 hora.
         if checked_at:
-            cache_ttl = timedelta(days=30) if stored else timedelta(hours=6)
+            cache_ttl = (
+                timedelta(days=30) if stored
+                else timedelta(hours=1) if game.popular_tags_status == "error"
+                else timedelta(hours=6)
+            )
             if utcnow() - checked_at < cache_ttl:
                 item["popular_tags"] = []
                 return []
@@ -158,6 +162,7 @@ async def _enrich_popular_tags(session, steam, item):
         if tags:
             game.popular_tags = json.dumps(tags, ensure_ascii=False)
         game.popular_tags_checked_at = utcnow()
+        game.popular_tags_status = steam._popular_tags_status.get(item["app_id"], "empty")
     return tags
 
 
@@ -283,7 +288,8 @@ async def _scan_once_unlocked():
                                     header_image=item["header_image"], store_url=item["store_url"],
                                     categories=json.dumps(item.get("categories") or [], ensure_ascii=False),
                                     popular_tags=json.dumps(item.get("popular_tags") or [], ensure_ascii=False),
-                                    popular_tags_checked_at=utcnow())
+                                    popular_tags_checked_at=utcnow(),
+                                    popular_tags_status="found" if item.get("popular_tags") else "empty")
                         session.add(game)
                     else:
                         game.name = item["name"]
@@ -297,6 +303,7 @@ async def _scan_once_unlocked():
                         if item.get("popular_tags"):
                             game.popular_tags = json.dumps(item["popular_tags"], ensure_ascii=False)
                             game.popular_tags_checked_at = utcnow()
+                            game.popular_tags_status = "found"
                     observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
