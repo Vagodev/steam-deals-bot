@@ -127,10 +127,9 @@ async def logout(request: Request):
 
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    if not auth(request):
-        return RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
+    # Painel público somente para leitura: não exige sessão.
     body = """
-<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="muted">Central automática de promoções · Steam Brasil</div></div><div style="display:flex;gap:12px;align-items:center"><span class="status">● Monitoramento automático</span><form method="post" action="/logout"><button class="btn">Sair</button></form></div></header>
+<header><div><div class="brand">🎮 STEAM <b>DEALS</b></div><div class="muted">Painel público de observação · Steam Brasil</div></div><div style="display:flex;gap:12px;align-items:center"><span class="status">● Monitoramento automático</span></div></header>
 <section><h1>Promoções Steam</h1><div class="muted">Acompanhe as grandes promoções sazonais e todos os descontos encontrados pelo monitoramento.</div></section>
 <div class="hero"><article class="panel sale" id="featured-sale"><div class="sale-tag">Próxima grande promoção Steam</div><h2>Carregando calendário…</h2></article><div class="panel"><h2>Monitoramento em números</h2><div class="stats" id="stats"><div class="stat"><small>Jogos catalogados</small><strong>—</strong></div><div class="stat"><small>Ofertas atuais</small><strong>—</strong></div><div class="stat"><small>Última coleta</small><strong>—</strong></div></div><p class="muted" style="margin:14px 0 0">O coletor atualiza automaticamente, sem precisar cadastrar jogos.</p></div></div>
 <div style="display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap"><div><h2 style="margin-bottom:4px">Todos os jogos em promoção</h2><div class="muted" id="count">Carregando ofertas…</div></div><span class="muted">Atualização automática a cada 60 segundos</span></div>
@@ -155,8 +154,6 @@ document.querySelector('#refresh').addEventListener('click',refresh);document.qu
 
 @router.get("/api/sales")
 async def api_sales(request: Request):
-    if not auth(request):
-        return JSONResponse({"error": "unauthorized"}, status_code=401)
     return sale_payload()
 
 
@@ -165,8 +162,6 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", cate
                      min_price_cents: int = Query(default=100, ge=0, le=100000000),
                      max_price_cents: int = Query(default=50000, ge=0, le=100000000),
                      limit: int = Query(default=500, ge=1, le=1000)):
-    if not auth(request):
-        return JSONResponse({"error": "unauthorized"}, status_code=401)
     async with SessionLocal() as session:
         query = select(CurrentPromotion, Game).join(Game, Game.app_id == CurrentPromotion.app_id)
         if q.strip():
@@ -206,8 +201,6 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", cate
 
 @router.get("/api/free-promotions")
 async def api_free_promotions(request: Request, q: str = ""):
-    if not auth(request):
-        return JSONResponse({"error": "unauthorized"}, status_code=401)
     async with SessionLocal() as session:
         query = select(CurrentFreePromotion, Game).join(Game, Game.app_id == CurrentFreePromotion.app_id)
         if q.strip():
