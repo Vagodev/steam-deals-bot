@@ -3,11 +3,13 @@ import json
 import logging
 import time
 from datetime import timedelta
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import discord
 from sqlalchemy import select, desc, text, delete
 from app.config import settings
 from app.db import SessionLocal, engine
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
@@ -157,6 +159,39 @@ async def _enrich_popular_tags(session, steam, item):
             game.popular_tags = json.dumps(tags, ensure_ascii=False)
         game.popular_tags_checked_at = utcnow()
     return tags
+
+
+DAILY_MAINTENANCE_TIMEZONE = ZoneInfo("America/Sao_Paulo")
+DAILY_CLEANUP_KEY = "daily_cleanup_date"
+
+
+async def run_daily_cleanup():
+    """Apaga snapshots/históricos diariamente; preserva cadastros e deduplicação."""
+    local_today = datetime.now(DAILY_MAINTENANCE_TIMEZONE).date().isoformat()
+    cutoff = utcnow() - timedelta(days=30)
+    async with SessionLocal() as session:
+        state = await session.get(MaintenanceState, DAILY_CLEANUP_KEY, with_for_update=True)
+        if state is not None and state.value == local_today:
+            return {"skipped": True, "date": local_today}
+
+        # O advisory lock do scanner serializa esta rotina entre instâncias.
+        await session.execute(delete(Offer))
+        await session.execute(delete(PriceObservation))
+        await session.execute(delete(CurrentPromotion))
+        await session.execute(delete(CurrentFreePromotion))
+        await session.execute(
+            delete(OperationalEvent).where(OperationalEvent.created_at < cutoff)
+        )
+        if state is None:
+            session.add(MaintenanceState(key=DAILY_CLEANUP_KEY, value=local_today))
+        else:
+            state.value = local_today
+        await session.commit()
+        log.info(
+            "Limpeza diária concluída (%s): ofertas, histórico de preços e snapshots zerados; eventos operacionais >30 dias removidos.",
+            local_today,
+        )
+        return {"skipped": False, "date": local_today}
 
 
 async def _scan_once_unlocked():
@@ -318,6 +353,7 @@ async def scan_once():
             return {"found": 0, "sent": 0, "skipped": "scanner_lock_held"}
 
         try:
+            await run_daily_cleanup()
             return await _scan_once_unlocked()
         finally:
             try:
