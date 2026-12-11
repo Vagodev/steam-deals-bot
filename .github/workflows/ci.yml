@@ -23,7 +23,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest pip-audit
+          pip check
+      - name: Audit dependency vulnerabilities
+        run: pip-audit -r requirements.txt
       - name: Compile Python modules
         run: python -m compileall -q app tests
       - name: Run tests
