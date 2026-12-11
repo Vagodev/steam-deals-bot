@@ -4,13 +4,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.config import settings
 from app.db import init_db
 from app.dashboard import router as dashboard_router
 from app.health import router as health_router, operational_monitor_loop
 from app.discord_bot import bot
 from app.scanner import scanner_loop
-from app.security import is_same_origin_request
+from app.security import is_same_origin_request, apply_security_headers
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -47,7 +48,7 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title="Steam Deals Bot", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Steam Deals Bot", version="2.0.0", lifespan=lifespan,\n              docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.session_secret,
@@ -70,3 +71,4 @@ async def protect_state_changing_requests(request: Request, call_next):
 
 app.include_router(dashboard_router)
 app.include_router(health_router)
+\n\n@app.middleware("http")\nasync def add_security_headers(request: Request, call_next):\n    response = await call_next(request)\n    return apply_security_headers(response)\n
