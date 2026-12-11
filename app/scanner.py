@@ -6,10 +6,10 @@ from datetime import timedelta
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import discord
-from sqlalchemy import select, desc, text, delete
+from sqlalchemy import select, desc, text, delete, and_, or_
 from app.config import settings
 from app.db import SessionLocal, engine
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, utcnow
+from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, DiscordOutbox, utcnow
 from app.steam import SteamClient
 from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
@@ -187,14 +187,35 @@ async def run_daily_cleanup():
         await session.execute(
             delete(OperationalEvent).where(OperationalEvent.created_at < cutoff)
         )
+
+        # A fila é durável: nunca remover itens pendentes. Retém entregues por
+        # 30 dias e dead-letter por 90 dias; as tentativas/estado são removidos
+        # pelo ON DELETE CASCADE das respectivas chaves estrangeiras.
+        sent_cutoff = utcnow() - timedelta(days=30)
+        dead_cutoff = utcnow() - timedelta(days=90)
+        pruned_outbox = await session.execute(
+            delete(DiscordOutbox).where(or_(
+                and_(
+                    DiscordOutbox.status == "sent",
+                    DiscordOutbox.sent_at.is_not(None),
+                    DiscordOutbox.sent_at < sent_cutoff,
+                ),
+                and_(
+                    DiscordOutbox.status == "dead",
+                    DiscordOutbox.created_at < dead_cutoff,
+                ),
+            ))
+        )
+        pruned_outbox_count = max(0, pruned_outbox.rowcount or 0)
+
         if state is None:
             session.add(MaintenanceState(key=DAILY_CLEANUP_KEY, value=local_today))
         else:
             state.value = local_today
         await session.commit()
         log.info(
-            "Limpeza diária concluída (%s): ofertas, histórico de preços e snapshots zerados; eventos operacionais >30 dias removidos.",
-            local_today,
+            "Limpeza diária concluída (%s): ofertas/histórico/snapshots limpos; eventos >30 dias e %s itens terminais da outbox removidos.",
+            local_today, pruned_outbox_count,
         )
         return {"skipped": False, "date": local_today}
 
