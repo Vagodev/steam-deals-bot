@@ -27,6 +27,8 @@ async def init_db():
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN popular_tags TEXT NOT NULL DEFAULT '[]'"))
             if "popular_tags_checked_at" not in columns:
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN popular_tags_checked_at TIMESTAMPTZ NULL"))
+            if "popular_tags_status" not in columns:
+                sync_conn.execute(text("ALTER TABLE games ADD COLUMN popular_tags_status VARCHAR(16) NOT NULL DEFAULT 'unknown'"))
             if "lowest_price_cents" not in columns:
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN lowest_price_cents INTEGER NULL"))
             # Preserva o menor preço já observado antes da limpeza diária do histórico.
