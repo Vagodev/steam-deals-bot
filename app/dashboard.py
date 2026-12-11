@@ -55,16 +55,67 @@ def classify_game_types(popular_tags) -> list[str]:
     return matched or ["other"]
 
 
+def _tag_search_patterns(alias: str) -> set[str]:
+    """Include common Steam spelling variants used by the normalized classifier."""
+    value = str(alias).casefold()
+    return {
+        value,
+        value.replace("-", " "),
+        value.replace("_", " "),
+        value.replace(" ", "-"),
+        value.replace(" ", "_"),
+    }
+
+
 def _game_type_predicate(game_type: str):
     aliases = GAME_TYPE_TAGS.get(game_type)
-    all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
     from sqlalchemy import not_, or_
-    if game_type == "other":
-        known = [func.lower(Game.popular_tags).like(f'%"{alias.casefold()}"%') for alias in all_aliases]
-        return not_(or_(*known))
-    if not aliases:
+
+    all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
+    selected_aliases = all_aliases if game_type == "other" else set(aliases or ())
+    if not selected_aliases:
         return None
-    return or_(*(func.lower(Game.popular_tags).like(f'%"{alias.casefold()}"%') for alias in aliases))
+
+    patterns = {
+        pattern
+        for alias in selected_aliases
+        for pattern in _tag_search_patterns(alias)
+    }
+    conditions = [
+        func.lower(Game.popular_tags).like(f'%"{pattern}"%')
+        for pattern in patterns
+    ]
+    combined = or_(*conditions)
+    return not_(combined) if game_type == "other" else combined
+
+
+POPULAR_TAG_CACHE_TTL_SECONDS = 300
+_popular_tag_options_cache: tuple[float, list[str]] = (0.0, [])
+
+
+async def _popular_tag_options(session) -> list[str]:
+    """Cache the global tag vocabulary to avoid scanning every Game on each poll."""
+    global _popular_tag_options_cache
+    expires_at, cached_tags = _popular_tag_options_cache
+    now = time.monotonic()
+    if now < expires_at:
+        return list(cached_tags)
+
+    rows = (await session.execute(
+        select(Game.popular_tags).where(Game.popular_tags.is_not(None))
+    )).scalars().all()
+    tags = set()
+    for raw in rows:
+        try:
+            values = json.loads(raw or "[]")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(values, list):
+            tags.update(str(tag).strip() for tag in values if str(tag).strip())
+
+    result = sorted(tags, key=str.casefold)
+    _popular_tag_options_cache = (now + POPULAR_TAG_CACHE_TTL_SECONDS, result)
+    return list(result)
 
 
 _login_attempts: dict[str, list[float]] = defaultdict(list)
@@ -232,8 +283,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", popu
             order = CurrentPromotion.discount_percent.desc()
         rows = (await session.execute(query.order_by(order, CurrentPromotion.observed_at.desc()).offset((page - 1) * page_size).limit(page_size))).all()
         latest_observed = await session.scalar(select(func.max(CurrentPromotion.observed_at)))
-        tag_rows = (await session.execute(select(Game.popular_tags).where(Game.popular_tags.is_not(None)))).scalars().all()
-    popular_tags = sorted({str(tag) for raw in tag_rows for tag in (json.loads(raw or "[]") if raw else []) if tag})
+        popular_tags = await _popular_tag_options(session)
     items = []
     for promotion, game in rows:
         observed = promotion.observed_at
