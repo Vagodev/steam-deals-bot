@@ -17,6 +17,8 @@ class SteamClient:
         self._steamspy_last_request = 0.0
         self._appdetails_lock = asyncio.Lock()
         self._appdetails_last_request = 0.0
+        self._appdetails_lock = asyncio.Lock()
+        self._appdetails_last_request = 0.0
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -356,6 +358,11 @@ class SteamClient:
 
     async def _appdetails_payload(self, app_id):
         """Fetch appdetails through one conservative, process-wide client limiter."""
+        # Keep tests and integrations that construct the client without __init__
+        # compatible, while normal instances initialize these in __init__.
+        if not hasattr(self, "_appdetails_lock"):
+            self._appdetails_lock = asyncio.Lock()
+            self._appdetails_last_request = 0.0
         async with self._appdetails_lock:
             loop = asyncio.get_running_loop()
             wait = APPDETAILS_MIN_INTERVAL_SECONDS - (loop.time() - self._appdetails_last_request)
