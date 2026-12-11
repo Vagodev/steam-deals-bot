@@ -48,7 +48,8 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title="Steam Deals Bot", version="2.0.0", lifespan=lifespan,\n              docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Steam Deals Bot", version="2.0.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.session_secret,
@@ -71,4 +72,9 @@ async def protect_state_changing_requests(request: Request, call_next):
 
 app.include_router(dashboard_router)
 app.include_router(health_router)
-\n\n@app.middleware("http")\nasync def add_security_headers(request: Request, call_next):\n    response = await call_next(request)\n    return apply_security_headers(response)\n
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    return apply_security_headers(response)
