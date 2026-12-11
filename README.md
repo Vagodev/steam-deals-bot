@@ -6,6 +6,20 @@ Monitor de promoções da **Steam Brasil** com publicação automática no Disco
 - **Discord:** publica automaticamente as ofertas encontradas nos servidores que ativaram o serviço.
 - **Sem cadastro manual:** ninguém precisa adicionar AppIDs, escolher jogos, criar favoritos ou configurar alertas para receber as promoções.
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+## Prévia do projeto
+
+### Dashboard público
+
+![Prévia do dashboard Steam Deals](docs/images/dashboard-preview.svg)
+
+### Publicação do bot no Discord
+
+![Exemplo de publicação do Steam Deals Bot no Discord](docs/images/discord-post-preview.svg)
+
+> As imagens acima são prévias ilustrativas do layout. Os nomes dos jogos, preços e horários são fictícios; a aplicação real exibe os dados coletados da Steam Brasil.
+
 ## Visão geral
 
 1. O serviço consulta automaticamente as ofertas públicas da Steam Brasil.
@@ -200,3 +214,8 @@ O GitHub Actions executa:
 - Testes automatizados com `pytest`.
 
 Workflow: [Python checks](https://github.com/Vagodev/steam-deals-bot/actions/workflows/ci.yml).
+
+
+## Licença
+
+Este projeto está licenciado sob a **MIT License**. Consulte o arquivo [LICENSE](LICENSE) para ver o texto completo da licença.
