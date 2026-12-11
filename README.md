@@ -190,6 +190,8 @@ Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem inici
 - O login possui limitação de tentativas por IP.
 - Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
 - Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
+- Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
+- Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
 - Requisições que alteram estado validam a origem (Origin/Referer).
 - Nunca envie tokens, senhas ou arquivos `.env` para o GitHub.
 
