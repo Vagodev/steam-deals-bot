@@ -54,6 +54,9 @@ def build_embed(item, historical_low=False):
     categories = item.get("categories") or []
     if categories:
         embed.add_field(name="🎮 Categoria", value=" · ".join(str(x) for x in categories[:4]), inline=False)
+    popular_tags = item.get("popular_tags") or []
+    if popular_tags:
+        embed.add_field(name="🏷️ Marcadores populares", value=" · ".join(str(x) for x in popular_tags[:8])[:1024], inline=False)
     if item.get("header_image"):
         embed.set_image(url=item["header_image"])
     embed.set_footer(text="Steam Deals Bot · Promoções automáticas · Confira na Steam")
