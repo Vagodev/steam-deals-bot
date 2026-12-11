@@ -1,7 +1,7 @@
 from sqlalchemy import select, func, desc
 import json
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models import Game, Offer, PriceObservation, Notification, GuildNotification
+from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, utcnow
 
 def offer_key(item):
     return f'{item["app_id"]}:{item["final_cents"]}:{item["discount_percent"]}'
