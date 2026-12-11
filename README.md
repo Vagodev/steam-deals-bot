@@ -171,7 +171,7 @@ As mensagens são persistidas antes do envio e processadas pela fila com retenta
 | `DASHBOARD_USERNAME` | Usuário do dashboard. |
 | `DASHBOARD_PASSWORD` | Senha forte do dashboard; não existe senha padrão. |
 | `SESSION_SECRET` | Segredo aleatório de sessão, com pelo menos 32 caracteres. |
-| `COOKIE_SECURE` | Use `true` em produção com HTTPS. |
+| `COOKIE_SECURE` | Use `true` em produção com HTTPS. |\n| `ALLOWED_HOSTS` | Hosts permitidos, separados por vírgula. Inclua o domínio público do Railway e qualquer domínio personalizado. |
 | `SCAN_INTERVAL_SECONDS` | Intervalo de coleta; padrão 900. |
 | `MAX_SCAN_PAGES` | Limite de páginas; padrão 10. |
 | `PAGE_SIZE` | Itens por página; padrão 50. |
