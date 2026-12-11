@@ -39,6 +39,9 @@ def build_guild_promotion_payload(item, historical_low=False):
     categories = item.get("categories") or []
     if categories:
         fields.append({"name": "🎮 Categoria", "value": " · ".join(str(x) for x in categories[:4]), "inline": False})
+    popular_tags = item.get("popular_tags") or []
+    if popular_tags:
+        fields.append({"name": "🏷️ Marcadores populares", "value": " · ".join(str(x) for x in popular_tags[:8])[:1024], "inline": False})
     if historical_low:
         fields.append({"name": "🏆 Histórico", "value": "Menor preço observado pelo bot", "inline": False})
     return {
@@ -155,6 +158,7 @@ async def enqueue_guild_free_promotion(session, config, item):
         "description": description, "color": 0x57F287,
         "fields": [
             {"name": "🎮 Categoria", "value": " · ".join(str(x) for x in (item.get("categories") or ["Não informada"])[:4]), "inline": False},
+            *([{"name": "🏷️ Marcadores populares", "value": " · ".join(str(x) for x in item.get("popular_tags", [])[:8])[:1024], "inline": False}] if item.get("popular_tags") else []),
             {"name": "Oferta", "value": label, "inline": True},
             {"name": "Preço normal", "value": brl(item.get("original_cents", 0)), "inline": True},
         ],
