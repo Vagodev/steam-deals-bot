@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 class SteamClient:
     def __init__(self):
         self.last_crawl_complete = True
+        self._popular_tags_cache = {}
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -22,6 +23,34 @@ class SteamClient:
 
     async def close(self):
         await self.client.aclose()
+
+    async def popular_tags(self, app_id, limit=10):
+        """Obtém os marcadores populares exibidos na página pública do jogo na Steam."""
+        app_id = int(app_id)
+        if app_id in self._popular_tags_cache:
+            return list(self._popular_tags_cache[app_id])
+        try:
+            response = await self.client.get(f"{BASE}/app/{app_id}/", params={
+                "cc": settings.steam_country, "l": settings.steam_language,
+            })
+            response.raise_for_status()
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(response.text, "html.parser")
+            tags = []
+            for node in soup.select("a.app_tag"):
+                label = " ".join(node.get_text(" ", strip=True).split())
+                if not label or label == "+" or label.startswith("+"):
+                    continue
+                if label not in tags:
+                    tags.append(label)
+                if len(tags) >= limit:
+                    break
+            self._popular_tags_cache[app_id] = tags
+            return list(tags)
+        except Exception as exc:
+            log.warning("Não foi possível obter marcadores populares do AppID %s: %s", app_id, type(exc).__name__)
+            self._popular_tags_cache[app_id] = []
+            return []
 
     def normalize(self, item):
         try:
