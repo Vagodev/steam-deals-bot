@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import random
 import time
 from datetime import timedelta
 from datetime import datetime
@@ -551,6 +552,14 @@ async def scanner_loop():
             cycle_started = time.monotonic()
             try:
                 result = await scan_once()
+                if isinstance(result, dict) and result.get("skipped") == "scanner_lock_held":
+                    retry_delay = random.uniform(30.0, 60.0)
+                    log.info(
+                        "Scanner aguardando %.1fs antes de tentar novamente após lock ocupado.",
+                        retry_delay,
+                    )
+                    await asyncio.sleep(retry_delay)
+                    continue
                 scan_completed(result, time.monotonic() - cycle_started)
             except asyncio.CancelledError:
                 raise
