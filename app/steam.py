@@ -12,6 +12,7 @@ MAX_CRAWL_APPDETAILS_REQUESTS = 300  # orçamento por ciclo para evitar varredur
 class SteamClient:
     def __init__(self):
         self.last_crawl_complete = True
+        self.last_crawl_budget_exhausted = False
         self._popular_tags_cache = {}
         self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
@@ -362,12 +363,15 @@ class SteamClient:
 
             if sweep_ok and sweep_complete:
                 successful_sweeps += 1
+                sweep_status = "completa"
+            elif budget_exhausted:
+                sweep_status = "parcial: orçamento esgotado"
             else:
                 failed_sweeps += 1
+                sweep_status = "parcial: falha técnica"
             log.info(
-                "Crawler Steam: ordenação %s terminou com %s resultados lidos (%s)",
-                sweep_name, sweep_found,
-                "completa" if sweep_ok and sweep_complete else "parcial/falhou",
+                "Crawler Steam: ordenação %s terminou com %s ofertas válidas (%s)",
+                sweep_name, sweep_found, sweep_status,
             )
             if budget_exhausted:
                 log.warning(
@@ -382,11 +386,31 @@ class SteamClient:
         if successful_sweeps == 0 and not budget_exhausted:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
-        self.last_crawl_complete = (
-            specials_page_complete or successful_sweeps >= 3
-        ) and not budget_exhausted
+        # A cobertura mínima é atingida quando /specials foi validada por
+        # completo OU quando pelo menos três varreduras complementares terminaram.
+        # O orçamento limita apenas a expansão complementar: não deve invalidar
+        # uma fonte primária que já atingiu, sozinha, a cobertura mínima.
+        self.last_crawl_budget_exhausted = budget_exhausted
+        self.last_crawl_complete = specials_page_complete or successful_sweeps >= 3
+        if budget_exhausted:
+            log.warning(
+                "Crawler Steam: orçamento de %s consultas AppDetails esgotado; "
+                "varreduras complementares restantes não executadas.",
+                MAX_CRAWL_APPDETAILS_REQUESTS,
+            )
         if failed_sweeps:
-            log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
+            log.warning(
+                "Crawler Steam: %s ordenações tiveram falha técnica; "
+                "snapshot depende da cobertura mínima.",
+                failed_sweeps,
+            )
+        if self.last_crawl_complete:
+            log.info(
+                "Crawler Steam: cobertura mínima atingida (%s).",
+                "página /specials completa" if specials_page_complete else "três ordenações completas",
+            )
+        else:
+            log.warning("Crawler Steam: cobertura mínima não atingida; snapshot anterior preservado.")
         log.info(
             "Crawler Steam: %s ordenações concluídas, %s jogos únicos encontrados",
             successful_sweeps, len(found),
