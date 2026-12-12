@@ -1,13 +1,17 @@
 import asyncio
 import logging
 import re
+import random
 import httpx
 from app.config import settings
+from app.steam_rate_limit import (
+    AppDetailsBudgetExceeded, AppDetailsRequestBudget, SteamAppDetailsBlocked,
+)
 
 BASE = "https://store.steampowered.com"
 log = logging.getLogger(__name__)
-APPDETAILS_MIN_INTERVAL_SECONDS = 1.6  # margem abaixo de 200 requisições por 5 minutos
-MAX_CRAWL_APPDETAILS_REQUESTS = 300  # orçamento por ciclo para evitar varreduras de dezenas de minutos
+APPDETAILS_MIN_INTERVAL_SECONDS = 2.0  # default conservador; configurável por ambiente
+MAX_CRAWL_APPDETAILS_REQUESTS = 300  # teto legado de segurança durante a transição
 
 class SteamClient:
     def __init__(self):
@@ -17,9 +21,14 @@ class SteamClient:
         self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
         self._steamspy_last_request = 0.0
-        self._appdetails_lock = asyncio.Lock()
-        self._appdetails_last_request = 0.0
+        self._appdetails_budget = AppDetailsRequestBudget(
+            max_requests=settings.appdetails_requests_per_window,
+            window_seconds=settings.appdetails_window_seconds,
+            min_interval_seconds=settings.appdetails_min_interval_seconds,
+            cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+        )
         self._crawl_appdetails_requests = 0
+        self._appdetails_payload_cache = {}
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -216,19 +225,25 @@ class SteamClient:
 
             candidates += 1
             self.specials_checked_app_ids.add(app_id)
-            self._crawl_appdetails_requests += 1
             try:
                 deal = await self.app_details(app_id)
                 if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
                     found[app_id] = deal
+            except AppDetailsBudgetExceeded:
+                budget_exhausted = True
+                break
+            except SteamAppDetailsBlocked:
+                self.last_crawl_blocked = True
+                failed_details += 1
+                break
             except (httpx.HTTPError, ValueError, TypeError) as exc:
                 failed_details += 1
                 log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
 
+        self.last_crawl_budget_exhausted = budget_exhausted
         if budget_exhausted:
             log.warning(
-                "Crawler Steam: orçamento de %s consultas AppDetails atingido na página /specials.",
-                MAX_CRAWL_APPDETAILS_REQUESTS,
+                "Crawler Steam: orçamento AppDetails esgotado na página /specials.",
             )
 
         if candidates == 0:
@@ -251,6 +266,17 @@ class SteamClient:
         found = {}
         specials_page_complete = False
         self._crawl_appdetails_requests = 0
+        if not hasattr(self, "_appdetails_budget"):
+            self._appdetails_budget = AppDetailsRequestBudget(
+                max_requests=settings.appdetails_requests_per_window,
+                window_seconds=settings.appdetails_window_seconds,
+                min_interval_seconds=settings.appdetails_min_interval_seconds,
+                cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+            )
+        self._appdetails_budget.reset_cycle()
+        self._appdetails_payload_cache = {}
+        self.last_crawl_budget_exhausted = False
+        self.last_crawl_blocked = False
         self.specials_checked_app_ids = set()
         try:
             page_items, specials_page_complete = await self.specials_page_batches()
@@ -268,10 +294,13 @@ class SteamClient:
         )
         successful_sweeps = 0
         failed_sweeps = 0
-        budget_exhausted = self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
+        budget_exhausted = (
+            self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
+            or self.last_crawl_budget_exhausted
+        )
 
         for sort_by in sort_orders:
-            if budget_exhausted:
+            if budget_exhausted or self.last_crawl_blocked:
                 break
             sweep_name = sort_by or "Relevance"
             sweep_ok = False
@@ -324,9 +353,16 @@ class SteamClient:
                             budget_exhausted = True
                             sweep_complete = False
                             break
-                        self._crawl_appdetails_requests += 1
                         try:
                             normalized = await self.app_details(app_id)
+                        except AppDetailsBudgetExceeded:
+                            budget_exhausted = True
+                            sweep_complete = False
+                            break
+                        except SteamAppDetailsBlocked:
+                            self.last_crawl_blocked = True
+                            sweep_complete = False
+                            break
                         except (httpx.HTTPError, ValueError, TypeError) as exc:
                             sweep_complete = False
                             log.warning("AppDetails complementar falhou para %s: %s", app_id, type(exc).__name__)
@@ -342,6 +378,8 @@ class SteamClient:
                             found[app_id] = normalized
                         page_count += 1
                     sweep_found += page_count
+                    if self.last_crawl_blocked or budget_exhausted:
+                        break
 
                     total = int(payload.get("total", payload.get("total_count", 0)) or 0)
                     if total and (page + 1) * settings.page_size >= total:
@@ -373,17 +411,17 @@ class SteamClient:
                 "Crawler Steam: ordenação %s terminou com %s ofertas válidas (%s)",
                 sweep_name, sweep_found, sweep_status,
             )
-            if budget_exhausted:
+            if budget_exhausted or self.last_crawl_blocked:
                 log.warning(
-                    "Crawler Steam: orçamento de %s consultas AppDetails atingido; encerrando varreduras complementares.",
-                    MAX_CRAWL_APPDETAILS_REQUESTS,
+                    "Crawler Steam: encerrando varreduras complementares (orçamento esgotado=%s, acesso bloqueado=%s).",
+                    budget_exhausted, self.last_crawl_blocked,
                 )
                 break
 
         # Esgotar o orçamento é um encerramento controlado, não uma falha
         # de transporte. Preserve os resultados já validados mesmo quando a
         # primeira ordenação é interrompida antes de completar uma varredura.
-        if successful_sweeps == 0 and not budget_exhausted:
+        if successful_sweeps == 0 and not budget_exhausted and not self.last_crawl_blocked:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
         # A cobertura mínima é atingida quando /specials foi validada por
@@ -415,28 +453,90 @@ class SteamClient:
             "Crawler Steam: %s ordenações concluídas, %s jogos únicos encontrados",
             successful_sweeps, len(found),
         )
+        log.info(
+            "Steam AppDetails: %s chamadas iniciadas, %s na janela atual, %s eventos 429, %s bloqueios 403, %.1fs decorridos.",
+            self._appdetails_budget.total_requests,
+            self._appdetails_budget.requests_in_window,
+            self._appdetails_budget.rate_limit_events,
+            self._appdetails_budget.forbidden_events,
+            self._appdetails_budget.elapsed_seconds,
+        )
         return list(found.values())
 
     async def _appdetails_payload(self, app_id):
-        """Fetch appdetails through one conservative, process-wide client limiter."""
-        # Keep tests and integrations that construct the client without __init__
-        # compatible, while normal instances initialize these in __init__.
-        if not hasattr(self, "_appdetails_lock"):
-            self._appdetails_lock = asyncio.Lock()
-            self._appdetails_last_request = 0.0
-        async with self._appdetails_lock:
-            loop = asyncio.get_running_loop()
-            wait = APPDETAILS_MIN_INTERVAL_SECONDS - (loop.time() - self._appdetails_last_request)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            self._appdetails_last_request = loop.time()
-            response = await self.client.get(f"{BASE}/api/appdetails", params={
-                "appids": app_id,
-                "cc": settings.steam_country,
-                "l": settings.steam_language,
-            })
-            response.raise_for_status()
-        return response.json()
+        """Serialize AppDetails calls through the shared process-wide budget."""
+        if not hasattr(self, "_appdetails_budget"):
+            self._appdetails_budget = AppDetailsRequestBudget(
+                max_requests=settings.appdetails_requests_per_window,
+                window_seconds=settings.appdetails_window_seconds,
+                min_interval_seconds=settings.appdetails_min_interval_seconds,
+                cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+            )
+        cache = getattr(self, "_appdetails_payload_cache", None)
+        if cache is None:
+            cache = self._appdetails_payload_cache = {}
+        app_id = int(app_id)
+        if app_id in cache:
+            return cache[app_id]
+        async with self._appdetails_budget.inflight_lock:
+            if app_id in cache:
+                return cache[app_id]
+            payload = await self._request_appdetails_payload(app_id)
+            cache[app_id] = payload
+            return payload
+
+    async def _request_appdetails_payload(self, app_id):
+        retries = 0
+        timeout_retries = 0
+        while True:
+            await self._appdetails_budget.acquire()
+            self._crawl_appdetails_requests = getattr(self, "_crawl_appdetails_requests", 0) + 1
+            try:
+                response = await self.client.get(f"{BASE}/api/appdetails", params={
+                    "appids": app_id,
+                    "cc": settings.steam_country,
+                    "l": settings.steam_language,
+                })
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status == 429:
+                    retry_after = 60.0
+                    raw_retry_after = exc.response.headers.get("Retry-After") if exc.response is not None else None
+                    if raw_retry_after:
+                        try:
+                            retry_after = max(1.0, float(raw_retry_after))
+                        except (TypeError, ValueError):
+                            from email.utils import parsedate_to_datetime
+                            from datetime import datetime, timezone
+                            try:
+                                retry_after = max(1.0, (parsedate_to_datetime(raw_retry_after) - datetime.now(timezone.utc)).total_seconds())
+                            except (TypeError, ValueError, OverflowError):
+                                pass
+                    self._appdetails_budget.defer(retry_after)
+                    log.warning("Steam AppDetails respondeu HTTP 429; novas chamadas aguardam %s segundos.", retry_after)
+                    raise
+                if status == 403:
+                    self._appdetails_budget.block("HTTP 403")
+                    self.last_crawl_blocked = True
+                    log.error("Steam AppDetails respondeu HTTP 403; consultas suspensas pelo restante do ciclo.")
+                    raise SteamAppDetailsBlocked("HTTP 403") from exc
+                if 500 <= status <= 599 and retries < settings.appdetails_max_retries:
+                    base_delay = min(30.0, 2 ** retries)
+                    delay = base_delay + random.uniform(0.0, min(1.0, base_delay * 0.2))
+                    retries += 1
+                    log.warning("Steam AppDetails HTTP %s para AppID %s; tentativa %s após %.2fs.", status, app_id, retries, delay)
+                    await asyncio.sleep(delay)
+                    continue
+                raise
+            except httpx.TimeoutException:
+                if timeout_retries >= 1:
+                    raise
+                timeout_retries += 1
+                await asyncio.sleep(2.0)
+            except httpx.RequestError:
+                raise
 
     async def game_metadata(self, app_id):
         """Obtém gêneros oficiais e categorias sem depender de o jogo estar em promoção."""
@@ -453,6 +553,7 @@ class SteamClient:
     async def free_promotions(self, max_items=60):
         """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""
         import re
+        self.last_free_promotions_complete = True
         found = {}
         for page in range(2):
             response = await self.client.get(f"{BASE}/search/results/", params={
@@ -525,8 +626,18 @@ class SteamClient:
                     "header_image": data.get("header_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                     "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 })
-            except Exception:
-                # Um app indisponível não invalida os demais resultados.
+            except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
+                self.last_free_promotions_complete = False
+                log.warning("Steam AppDetails: validação de ofertas gratuitas interrompida pelo orçamento ou bloqueio; snapshot anterior será preservado.")
+                break
+            except Exception as exc:
+                # Continue validando os demais candidatos, mas não substitua
+                # o snapshot persistido com uma amostra incompleta.
+                self.last_free_promotions_complete = False
+                log.warning(
+                    "Steam AppDetails falhou ao validar promoção gratuita %s: %s; snapshot anterior será preservado.",
+                    app_id, type(exc).__name__,
+                )
                 continue
             await asyncio.sleep(0.15)
         return promotions

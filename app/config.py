@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     page_size: int = Field(default=50, ge=10, le=100)
     request_delay_seconds: float = Field(default=1.2, ge=0.2)
     http_timeout_seconds: float = 25
+    appdetails_requests_per_window: int = Field(default=120, ge=1, le=120)
+    appdetails_window_seconds: int = Field(default=300, ge=300, le=3600)
+    appdetails_min_interval_seconds: float = Field(default=2.0, ge=2.0, le=60.0)
+    appdetails_cycle_timeout_seconds: int = Field(default=480, ge=30, le=480)
+    appdetails_max_retries: int = Field(default=2, ge=0, le=2)
     min_discount_percent: int = Field(default=1, ge=0, le=100)
     notify_free_games: bool = True
     historical_low_alerts: bool = True
