@@ -258,5 +258,6 @@ def test_complete_specials_page_meets_minimum_coverage_when_supplemental_budget_
     assert client.last_crawl_complete is True
     assert client.last_crawl_budget_exhausted is True
     assert [item["app_id"] for item in results] == [300]
-    assert "orçamento de 3 consultas AppDetails esgotado" in caplog.text
+    # The legacy guard is distinct from the rolling-window and cycle-deadline budgets.
+    assert "teto adicional de segurança por quantidade de chamadas" in caplog.text
     assert "cobertura mínima atingida (página /specials completa)" in caplog.text
