@@ -223,9 +223,15 @@ class SteamClient:
 
             candidates += 1
             self.specials_checked_app_ids.add(app_id)
-            self._crawl_appdetails_requests += 1
             try:
                 deal = await self.app_details(app_id)
+            except AppDetailsBudgetExceeded:
+                budget_exhausted = True
+                break
+            except SteamAppDetailsBlocked:
+                self.last_crawl_blocked = True
+                failed_details += 1
+                break
                 if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
                     found[app_id] = deal
             except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -281,7 +287,7 @@ class SteamClient:
         budget_exhausted = self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
 
         for sort_by in sort_orders:
-            if budget_exhausted:
+            if budget_exhausted or self.last_crawl_blocked:
                 break
             sweep_name = sort_by or "Relevance"
             sweep_ok = False
@@ -334,9 +340,16 @@ class SteamClient:
                             budget_exhausted = True
                             sweep_complete = False
                             break
-                        self._crawl_appdetails_requests += 1
                         try:
                             normalized = await self.app_details(app_id)
+                        except AppDetailsBudgetExceeded:
+                            budget_exhausted = True
+                            sweep_complete = False
+                            break
+                        except SteamAppDetailsBlocked:
+                            self.last_crawl_blocked = True
+                            sweep_complete = False
+                            break
                         except (httpx.HTTPError, ValueError, TypeError) as exc:
                             sweep_complete = False
                             log.warning("AppDetails complementar falhou para %s: %s", app_id, type(exc).__name__)
@@ -383,9 +396,10 @@ class SteamClient:
                 "Crawler Steam: ordenação %s terminou com %s ofertas válidas (%s)",
                 sweep_name, sweep_found, sweep_status,
             )
-            if budget_exhausted:
+            if budget_exhausted or self.last_crawl_blocked:
                 log.warning(
-                    "Crawler Steam: orçamento de %s consultas AppDetails atingido; encerrando varreduras complementares.",
+                    "Crawler Steam: encerrando varreduras complementares (orçamento esgotado=%s, acesso bloqueado=%s).",
+                    budget_exhausted, self.last_crawl_blocked,
                     MAX_CRAWL_APPDETAILS_REQUESTS,
                 )
                 break
@@ -393,7 +407,7 @@ class SteamClient:
         # Esgotar o orçamento é um encerramento controlado, não uma falha
         # de transporte. Preserve os resultados já validados mesmo quando a
         # primeira ordenação é interrompida antes de completar uma varredura.
-        if successful_sweeps == 0 and not budget_exhausted:
+        if successful_sweeps == 0 and not budget_exhausted and not self.last_crawl_blocked:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
         # A cobertura mínima é atingida quando /specials foi validada por
@@ -424,6 +438,14 @@ class SteamClient:
         log.info(
             "Crawler Steam: %s ordenações concluídas, %s jogos únicos encontrados",
             successful_sweeps, len(found),
+        )
+        log.info(
+            "Steam AppDetails: %s chamadas iniciadas, %s na janela atual, %s eventos 429, %s bloqueios 403, %.1fs decorridos.",
+            self._appdetails_budget.total_requests,
+            self._appdetails_budget.requests_in_window,
+            self._appdetails_budget.rate_limit_events,
+            self._appdetails_budget.forbidden_events,
+            self._appdetails_budget.elapsed_seconds,
         )
         return list(found.values())
 
@@ -575,6 +597,9 @@ class SteamClient:
                     "header_image": data.get("header_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                     "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 })
+            except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
+                log.warning("Steam AppDetails: validação de ofertas gratuitas interrompida pelo orçamento ou bloqueio.")
+                break
             except Exception:
                 # Um app indisponível não invalida os demais resultados.
                 continue
