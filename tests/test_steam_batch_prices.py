@@ -148,7 +148,7 @@ def test_budget_exhaustion_during_individual_fallback_propagates(monkeypatch):
     client = _client(fake)
     client._appdetails_budget = AppDetailsRequestBudget(
         max_requests=1, window_seconds=300, min_interval_seconds=0,
-        cycle_timeout_seconds=480,
+        cycle_timeout_seconds=120,
     )
 
     try:
