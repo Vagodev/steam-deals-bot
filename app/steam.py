@@ -269,7 +269,7 @@ class SteamClient:
         if not candidates:
             raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
 
-        complete = failed_details == 0 and not budget_exhausted and not self.last_crawl_blocked
+        complete = failed_details == 0 and not budget_exhausted and not getattr(self, "last_crawl_blocked", False)
         log.info(
             "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, "
             "%s falhas de detalhes; modo=%s, lotes=%s",
