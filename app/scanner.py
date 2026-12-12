@@ -388,6 +388,14 @@ async def _scan_once_unlocked():
         await record_operational_event("scanner", "cycle_completed", f"Ciclo concluído: {len(items)} ofertas encontradas e {sent} mensagens enviadas.")
         return {"found": len(items), "sent": sent}
     finally:
+        budget = getattr(steam, "_appdetails_budget", None)
+        if budget is not None:
+            log.info(
+                "Scanner AppDetails resumo: chamadas=%s janela_atual=%s eventos_429=%s bloqueios_403=%s duracao=%0.1fs restante=%0.1fs.",
+                budget.total_requests, budget.requests_in_window,
+                budget.rate_limit_events, budget.forbidden_events,
+                budget.elapsed_seconds, budget.remaining_seconds,
+            )
         await steam.close()
 
 
