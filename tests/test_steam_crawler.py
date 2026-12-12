@@ -211,3 +211,51 @@ def test_paginated_specials_preserves_partial_results_when_budget_is_exhausted(
     assert client.last_crawl_complete is False
     if has_offer:
         assert results[0]["app_id"] == 111
+
+
+def test_complete_specials_page_meets_minimum_coverage_when_supplemental_budget_runs_out(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(steam_module, "MAX_CRAWL_APPDETAILS_REQUESTS", 3)
+    monkeypatch.setattr(steam_module.settings, "max_scan_pages", 1)
+    monkeypatch.setattr(steam_module.settings, "page_size", 50)
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+    monkeypatch.setattr(steam_module.settings, "request_delay_seconds", 0)
+
+    class CoverageClient:
+        async def get(self, url, params):
+            if url.endswith("/search/results/"):
+                return FakeResponse({"items": [
+                    {"id": 300, "name": "Game 300"},
+                    {"id": 301, "name": "Game 301"},
+                ]})
+            if url.endswith("/api/appdetails"):
+                app_id = int(params["appids"])
+                return FakeResponse({str(app_id): {
+                    "success": True,
+                    "data": {
+                        "name": f"Game {app_id}",
+                        "price_overview": {
+                            "currency": "BRL", "initial": 2000, "final": 1000,
+                            "discount_percent": 50,
+                        },
+                    },
+                }})
+            raise AssertionError(f"Unexpected endpoint: {url}")
+
+    client = object.__new__(SteamClient)
+    client.client = CoverageClient()
+
+    async def complete_specials_page():
+        client._crawl_appdetails_requests = 2
+        client.specials_checked_app_ids = {440, 730}
+        return [], True
+
+    client.specials_page_batches = complete_specials_page
+    results = asyncio.run(client.paginated_specials())
+
+    assert client.last_crawl_complete is True
+    assert client.last_crawl_budget_exhausted is True
+    assert [item["app_id"] for item in results] == [300]
+    assert "orçamento esgotado" in caplog.text
+    assert "cobertura mínima atingida (página /specials completa)" in caplog.text
