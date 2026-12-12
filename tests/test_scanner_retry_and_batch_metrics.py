@@ -28,6 +28,8 @@ def test_scanner_retries_quickly_when_advisory_lock_is_held(monkeypatch):
         "scan_completed",
         lambda *args: pytest.fail("a skipped lock attempt is not a completed scan"),
     )
+    skipped = []
+    monkeypatch.setattr(scanner_module, "scan_skipped", lambda duration: skipped.append(duration))
     monkeypatch.setattr(scanner_module.asyncio, "sleep", fake_sleep)
 
     with pytest.raises(asyncio.CancelledError):
@@ -35,6 +37,7 @@ def test_scanner_retries_quickly_when_advisory_lock_is_held(monkeypatch):
 
     assert len(delays) == 1
     assert 30.0 <= delays[0] <= 60.0
+    assert len(skipped) == 1
 
 
 class FakeResponse:
