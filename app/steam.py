@@ -18,6 +18,7 @@ class SteamClient:
         self.last_crawl_complete = True
         self.last_crawl_budget_exhausted = False
         self._popular_tags_cache = {}
+        self._itad_tags_cache = {}
         self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
         self._steamspy_last_request = 0.0
@@ -720,6 +721,45 @@ class SteamClient:
             len(app_ids), len(results), self.last_batch_fallbacks, self.last_batch_failures,
         )
         return results
+
+    async def itad_tags(self, app_id):
+        """Resolve a Steam AppID through ITAD and return its community tags."""
+        app_id = int(app_id)
+        if app_id in self._itad_tags_cache:
+            return list(self._itad_tags_cache[app_id])
+        if not settings.itad_api_key:
+            self._itad_tags_cache[app_id] = []
+            return []
+
+        headers = {"ITAD-API-Key": settings.itad_api_key}
+        lookup = await self.client.get(
+            "https://api.isthereanydeal.com/games/lookup/v1",
+            params={"appid": app_id},
+            headers=headers,
+        )
+        lookup.raise_for_status()
+        payload = lookup.json()
+        game = payload.get("game") if isinstance(payload, dict) and payload.get("found") else None
+        game_id = game.get("id") if isinstance(game, dict) else None
+        if not game_id:
+            self._itad_tags_cache[app_id] = []
+            return []
+
+        info = await self.client.get(
+            "https://api.isthereanydeal.com/games/info/v2",
+            params={"id": game_id},
+            headers=headers,
+        )
+        info.raise_for_status()
+        data = info.json()
+        raw_tags = data.get("tags", []) if isinstance(data, dict) else []
+        tags = list(dict.fromkeys(
+            " ".join(str(tag).strip().split())
+            for tag in raw_tags
+            if isinstance(tag, str) and tag.strip()
+        ))
+        self._itad_tags_cache[app_id] = tags
+        return list(tags)
 
     async def game_metadata(self, app_id):
         """Obtém gêneros oficiais e categorias sem depender de o jogo estar em promoção."""
