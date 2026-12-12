@@ -289,3 +289,11 @@ class MaintenanceState(Base):
     __tablename__ = "maintenance_state"
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class DashboardLoginAttempt(Base):
+    """Persistent failed login attempts shared by all application replicas."""
+    __tablename__ = "dashboard_login_attempts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    client_key_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    attempted_at: Mapped[float] = mapped_column(Float, index=True, nullable=False)
