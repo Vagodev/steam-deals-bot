@@ -207,7 +207,7 @@ class SteamClient:
         budget_exhausted = False
 
         for anchor in anchors:
-            match = re.search(r"/app/(\\d+)", anchor.get("href", ""))
+            match = re.search(r"/app/(\d+)", anchor.get("href", ""))
             if not match:
                 continue
             app_id = int(match.group(1))
