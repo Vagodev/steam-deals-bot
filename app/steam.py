@@ -239,10 +239,10 @@ class SteamClient:
                 failed_details += 1
                 log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
 
+        self.last_crawl_budget_exhausted = budget_exhausted
         if budget_exhausted:
             log.warning(
-                "Crawler Steam: orçamento de %s consultas AppDetails atingido na página /specials.",
-                MAX_CRAWL_APPDETAILS_REQUESTS,
+                "Crawler Steam: orçamento AppDetails esgotado na página /specials.",
             )
 
         if candidates == 0:
@@ -293,7 +293,10 @@ class SteamClient:
         )
         successful_sweeps = 0
         failed_sweeps = 0
-        budget_exhausted = self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
+        budget_exhausted = (
+            self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
+            or self.last_crawl_budget_exhausted
+        )
 
         for sort_by in sort_orders:
             if budget_exhausted or self.last_crawl_blocked:
