@@ -45,12 +45,10 @@ class PriceObservation(Base):
 
 
 class GuildConfig(Base):
-    """Configuração independente de alertas para cada servidor Discord."""
+    """Canal e estado de publicação independentes para cada servidor Discord."""
     __tablename__ = "guild_configs"
     guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     channel_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    min_discount_percent: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    notify_free_games: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
