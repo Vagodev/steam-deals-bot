@@ -107,3 +107,101 @@ def test_batch_missing_entry_falls_back_to_full_individual_metadata(monkeypatch)
     assert client.last_batch_fallbacks == 1
     assert client.last_batch_failures == 0
     assert client._crawl_appdetails_requests == 2
+
+
+def test_invalid_batch_price_falls_back_to_full_individual_details(monkeypatch):
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+
+    class InvalidPriceClient(_BatchClient):
+        async def get(self, url, params):
+            if len(str(params["appids"]).split(",")) > 1:
+                self.calls.append((url, dict(params)))
+                app_id = int(str(params["appids"]).split(",")[0])
+                return _Response({str(app_id): {
+                    "success": True,
+                    "data": {"price_overview": {
+                        "currency": "USD", "initial": 1000, "final": 500,
+                        "discount_percent": 50,
+                    }},
+                }})
+            return await super().get(url, params)
+
+    fake = InvalidPriceClient()
+    client = _client(fake)
+    deals = asyncio.run(client.appdetails_price_batch([
+        {"app_id": 303, "name": "Game 303"},
+        {"app_id": 404, "name": "Game 404"},
+    ]))
+
+    assert [deal["app_id"] for deal in deals] == [303, 404]
+    assert all(deal["metadata_checked"] is True for deal in deals)
+    assert client.last_batch_fallbacks == 2
+    assert client.last_batch_failures == 0
+    assert client._crawl_appdetails_requests == 3
+
+
+def test_budget_exhaustion_during_individual_fallback_propagates(monkeypatch):
+    from app.steam_rate_limit import AppDetailsBudgetExceeded
+
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+    fake = _BatchClient(omit_batch_ids={202})
+    client = _client(fake)
+    client._appdetails_budget = AppDetailsRequestBudget(
+        max_requests=1, window_seconds=300, min_interval_seconds=0,
+        cycle_timeout_seconds=480,
+    )
+
+    try:
+        asyncio.run(client.appdetails_price_batch([
+            {"app_id": 101, "name": "Game 101"},
+            {"app_id": 202, "name": "Game 202"},
+        ]))
+    except AppDetailsBudgetExceeded:
+        pass
+    else:
+        raise AssertionError("fallback must stop when the shared request budget is exhausted")
+
+    assert client._appdetails_budget.total_requests == 1
+    assert client._crawl_appdetails_requests == 1
+
+
+def test_paginated_crawler_batches_candidates_and_keeps_results(monkeypatch):
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+    monkeypatch.setattr(steam_module.settings, "appdetails_batch_prices_enabled", True)
+    monkeypatch.setattr(steam_module.settings, "appdetails_batch_size", 5)
+    monkeypatch.setattr(steam_module.settings, "page_size", 5)
+    monkeypatch.setattr(steam_module.settings, "max_scan_pages", 1)
+
+    class CrawlerHttpClient(_BatchClient):
+        async def get(self, url, params):
+            if url.endswith("/search/results/"):
+                self.calls.append((url, dict(params)))
+                return _Response({
+                    "total": 5,
+                    "items": [
+                        {"id": app_id, "name": f"Game {app_id}", "logo": f"https://cdn.example/{app_id}.jpg"}
+                        for app_id in range(501, 506)
+                    ],
+                })
+            return await super().get(url, params)
+
+    fake = CrawlerHttpClient()
+    client = _client(fake)
+
+    async def no_primary_specials():
+        client.specials_checked_app_ids = set()
+        return [], False
+
+    client.specials_page_batches = no_primary_specials
+    deals = asyncio.run(client.paginated_specials())
+
+    batch_calls = [
+        params for url, params in fake.calls
+        if url.endswith("/api/appdetails") and "," in str(params.get("appids", ""))
+    ]
+    assert len(batch_calls) == 1
+    assert batch_calls[0]["appids"] == "501,502,503,504,505"
+    assert {deal["app_id"] for deal in deals} == {501, 502, 503, 504, 505}
+    assert all(deal["metadata_checked"] is False for deal in deals)
+    assert client._crawl_appdetails_requests == 1
+    assert client.last_crawl_complete is True
