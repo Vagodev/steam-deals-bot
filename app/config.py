@@ -5,7 +5,7 @@ import secrets
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     discord_token: str = ""
-            database_url: str = "sqlite+aiosqlite:///./steamdeals.db"
+    database_url: str = "sqlite+aiosqlite:///./steamdeals.db"
     dashboard_username: str = "admin"
     dashboard_password: str = ""
     session_secret: str = Field(default_factory=lambda: secrets.token_urlsafe(48), min_length=32)
@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     appdetails_max_retries: int = Field(default=2, ge=0, le=2)
     appdetails_batch_prices_enabled: bool = False
     appdetails_batch_size: int = Field(default=5, ge=2, le=5)
-            historical_low_alerts: bool = True
-        log_level: str = "INFO"
+    historical_low_alerts: bool = True
+    log_level: str = "INFO"
     allowed_hosts: str = "steam-deals-bot-production.up.railway.app,localhost,127.0.0.1"
 
     @property
