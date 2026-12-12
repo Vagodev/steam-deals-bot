@@ -313,7 +313,7 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
         query = select(CurrentFreePromotion, Game).join(Game, Game.app_id == CurrentFreePromotion.app_id)
         if q.strip():
             term = f"%{q.strip()[:100]}%"
-            query = query.where(Game.name.ilike(term))
+            query = query.where(or_(Game.name.ilike(term), Game.categories.ilike(term), Game.popular_tags.ilike(term), Game.itad_tags.ilike(term), Game.genres.ilike(term)))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -328,7 +328,7 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
             "app_id": int(game.app_id), "name": game.name,
             "image": game.header_image, "url": game.store_url,
             "categories": json.loads(game.categories or "[]"),
-            "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"))],
+            "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"), json.loads(game.itad_tags or "[]"))],
             "kind": promotion.kind,
             "kind_label": "Grátis para sempre" if promotion.kind == "free_to_keep" else "Fim de semana grátis",
             "original_cents": promotion.original_cents, "ends_at": ends_at.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if ends_at else None,
