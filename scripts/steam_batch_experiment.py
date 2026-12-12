@@ -58,7 +58,7 @@ async def main():
             params={"cc": COUNTRY, "l": LANGUAGE},
         )
         page.raise_for_status()
-        app_ids = list(dict.fromkeys(re.findall(r"/app/(\\d+)", page.text)))[:5]
+        app_ids = list(dict.fromkeys(re.findall(r"/app/(\d+)", page.text)))[:5]
         if len(app_ids) != 5:
             raise AssertionError(f"Could not find five AppIDs on Steam Specials (found {app_ids})")
         print(f"Selected AppIDs from live /specials/: {app_ids}")
