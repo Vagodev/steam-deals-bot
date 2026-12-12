@@ -170,7 +170,7 @@ async def _enrich_popular_tags(session, steam, item):
 async def _enrich_itad_tags(session, steam, app_id):
     """Fetch ITAD tags once per game per 30 days; failures retry after one day."""
     game = await session.get(Game, int(app_id))
-    if game is None:
+    if game is None or not settings.itad_api_key:
         return []
     if game.itad_checked_at and utcnow() - game.itad_checked_at < timedelta(days=30):
         try:
