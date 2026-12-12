@@ -32,34 +32,54 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 
+async def _supervise_background_task(name: str, task_factory, initial_retry_seconds: float = 5.0):
+    """Restart a long-lived service task after unexpected exit with bounded backoff."""
+    retry_seconds = initial_retry_seconds
+    while True:
+        try:
+            await task_factory()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Tarefa %s encerrou com erro; nova tentativa em %.1fs.", name, retry_seconds)
+        else:
+            log.error("Tarefa %s terminou inesperadamente; nova tentativa em %.1fs.", name, retry_seconds)
+        await asyncio.sleep(retry_seconds)
+        retry_seconds = min(retry_seconds * 2, 60.0)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    scanner_task = asyncio.create_task(scanner_loop(), name="steam-scanner")
-    operations_task = asyncio.create_task(operational_monitor_loop(), name="operational-monitor")
-    discord_task = None
+    background_tasks = [
+        asyncio.create_task(
+            _supervise_background_task("steam-scanner", scanner_loop),
+            name="steam-scanner-supervisor",
+        ),
+        asyncio.create_task(
+            _supervise_background_task("operational-monitor", operational_monitor_loop),
+            name="operational-monitor-supervisor",
+        ),
+    ]
     if settings.discord_token:
-        discord_task = asyncio.create_task(bot.start(settings.discord_token), name="discord-bot")
+        background_tasks.append(asyncio.create_task(
+            _supervise_background_task(
+                "discord-bot", lambda: bot.start(settings.discord_token)
+            ),
+            name="discord-bot-supervisor",
+        ))
     else:
         log.warning("DISCORD_TOKEN ausente: painel ativo, bot Discord desligado.")
-    yield
-    operations_task.cancel()
     try:
-        await operations_task
-    except asyncio.CancelledError:
-        pass
-    scanner_task.cancel()
-    try:
-        await scanner_task
-    except asyncio.CancelledError:
-        pass
-    if discord_task:
-        await bot.close()
-        discord_task.cancel()
-        try:
-            await discord_task
-        except BaseException:
-            pass
+        yield
+    finally:
+        # Stop supervisors before closing the Discord client so a normal
+        # bot shutdown cannot be mistaken for an unexpected task exit.
+        for task in background_tasks:
+            task.cancel()
+        if settings.discord_token:
+            await bot.close()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
 
 
 app = FastAPI(title="Steam Deals Bot", version="2.0.0", lifespan=lifespan,

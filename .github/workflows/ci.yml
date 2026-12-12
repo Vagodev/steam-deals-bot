@@ -6,6 +6,7 @@ on:
       - main
       - feature/steam-dashboard-v2
       - audit/production-hardening
+      - audit/phase-2-hardening
   pull_request:
     branches:
       - main

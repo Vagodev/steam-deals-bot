@@ -51,7 +51,7 @@ A página inicial concentra as informações essenciais:
 
 A lista de ofertas atuais é mantida separada do histórico de preços. O snapshot do dashboard só é substituído quando as duas fontes de coleta terminam com sucesso; uma falha parcial não apaga a última lista válida.
 
-O histórico guardado pelo sistema representa observações feitas pelo próprio Steam Deals Bot desde sua instalação. Ele não é o histórico completo de preços da Steam nem uma garantia de menor preço histórico absoluto.
+O sistema conserva o menor preço observado por jogo como agregado persistente. As observações detalhadas de ofertas e preços são limpas diariamente; portanto, não há uma série temporal completa desde a instalação. Nenhum desses dados representa o histórico completo da Steam nem garante o menor preço histórico absoluto.
 
 ## Bot Discord
 
@@ -187,7 +187,7 @@ Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem inici
 - Use uma senha administrativa forte.
 - Gere um `SESSION_SECRET` aleatório e exclusivo para produção.
 - Mantenha `COOKIE_SECURE=true` quando estiver usando HTTPS.
-- O login possui limitação de tentativas por IP.
+- O login possui limitação persistente de tentativas por IP, compartilhada entre réplicas por meio do PostgreSQL.
 - Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
 - Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
 - Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
