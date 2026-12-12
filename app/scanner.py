@@ -187,6 +187,8 @@ async def _backfill_missing_genres(session, steam, limit=10):
                     game.categories = json.dumps(metadata["categories"], ensure_ascii=False)
             game.genres_checked_at = utcnow()
         except Exception as exc:
+            # Evita repetir o mesmo AppID em todo ciclo; tenta novamente no dia seguinte.
+            game.genres_checked_at = utcnow() - timedelta(days=29)
             log.warning("Backfill de gêneros falhou para AppID %s: %s", game.app_id, type(exc).__name__)
     if games:
         log.info("Backfill de gêneros: %s jogos consultados, %s com gêneros oficiais encontrados.", len(games), updated)
