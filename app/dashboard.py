@@ -2,7 +2,6 @@ import hmac
 import hashlib
 import json
 import time
-from collections import defaultdict
 from datetime import date, datetime
 from html import escape
 from zoneinfo import ZoneInfo
@@ -104,39 +103,6 @@ def _game_type_predicate(game_type: str):
     # Genres are a fallback only when no recognized community tag exists.
     return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match))
 
-
-
-_login_attempts: dict[str, list[float]] = defaultdict(list)
-
-
-def auth(request: Request) -> bool:
-    return request.session.get("authenticated") is True
-
-
-def login_retry_after(client_key: str, now: float | None = None) -> int:
-    current = time.monotonic() if now is None else now
-    attempts = [stamp for stamp in _login_attempts.get(client_key, []) if current - stamp < LOGIN_WINDOW_SECONDS]
-    if attempts:
-        _login_attempts[client_key] = attempts
-    else:
-        _login_attempts.pop(client_key, None)
-    if len(attempts) < LOGIN_ATTEMPT_LIMIT:
-        return 0
-    return max(1, int(LOGIN_WINDOW_SECONDS - (current - attempts[0])))
-
-
-def record_login_failure(client_key: str, now: float | None = None) -> None:
-    current = time.monotonic() if now is None else now
-    login_retry_after(client_key, current)
-    _login_attempts[client_key].append(current)
-    if len(_login_attempts) > 1024:
-        oldest = sorted(_login_attempts, key=lambda key: _login_attempts[key][-1] if _login_attempts[key] else current)
-        for key in oldest[:len(_login_attempts) - 1024]:
-            _login_attempts.pop(key, None)
-
-
-def clear_login_failures(client_key: str) -> None:
-    _login_attempts.pop(client_key, None)
 
 
 async def persistent_login_retry_after(client_key: str, *, record_failure: bool = False, clear: bool = False) -> int:
