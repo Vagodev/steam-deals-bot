@@ -403,6 +403,14 @@ async def _scan_once_unlocked():
                 budget.rate_limit_events, budget.forbidden_events,
                 budget.elapsed_seconds, budget.remaining_seconds,
             )
+        log.info(
+            "Scanner AppDetails tráfego: chamadas_individuais=%s chamadas_batch=%s "
+            "appids_batch=%s fallbacks_individuais=%s.",
+            getattr(steam, "_appdetails_individual_requests", 0),
+            getattr(steam, "_appdetails_batch_requests", 0),
+            getattr(steam, "_appdetails_batch_appids", 0),
+            getattr(steam, "_appdetails_batch_fallbacks", 0),
+        )
         await steam.close()
 
 
