@@ -7,7 +7,6 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import GuildConfig
 from app.steam import SteamClient
-from app.repository import latest_offers
 
 log = logging.getLogger(__name__)
 
