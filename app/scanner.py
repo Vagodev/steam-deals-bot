@@ -196,6 +196,50 @@ async def _backfill_missing_genres(session, steam, limit=10):
     return updated
 
 
+POST_SNAPSHOT_TAG_ENRICHMENT_LIMIT = 10
+GENRE_BACKFILL_MIN_REMAINING_SECONDS = 30.0
+
+
+async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHOT_TAG_ENRICHMENT_LIMIT):
+    """Enrich a small metadata batch only after the dashboard snapshot is committed."""
+    unique_ids = list(dict.fromkeys(int(app_id) for app_id in app_ids))[:tag_limit]
+    if not unique_ids:
+        return {"tags_checked": 0, "genres_checked": 0}
+
+    tags_checked = 0
+    genres_checked = 0
+    async with SessionLocal() as session:
+        for app_id in unique_ids:
+            try:
+                await _enrich_popular_tags(session, steam, {"app_id": app_id})
+                tags_checked += 1
+            except Exception as exc:
+                log.warning(
+                    "Enriquecimento secundário de tags falhou para AppID %s: %s",
+                    app_id, type(exc).__name__,
+                )
+
+        budget = getattr(steam, "_appdetails_budget", None)
+        remaining = getattr(budget, "remaining_seconds", None) if budget is not None else None
+        if remaining is None or remaining >= GENRE_BACKFILL_MIN_REMAINING_SECONDS:
+            try:
+                genres_checked = await _backfill_missing_genres(session, steam, limit=10)
+            except Exception:
+                log.exception("Backfill secundário de gêneros falhou após atualização do snapshot.")
+        else:
+            log.info(
+                "Backfill de gêneros adiado: apenas %.1fs restantes no orçamento AppDetails.",
+                remaining,
+            )
+        await session.commit()
+
+    log.info(
+        "Enriquecimento secundário concluído após snapshot: tags=%s gêneros=%s.",
+        tags_checked, genres_checked,
+    )
+    return {"tags_checked": tags_checked, "genres_checked": genres_checked}
+
+
 DAILY_MAINTENANCE_TIMEZONE = ZoneInfo("America/Sao_Paulo")
 DAILY_CLEANUP_KEY = "daily_cleanup_date"
 
@@ -295,6 +339,7 @@ async def _scan_once_unlocked():
             await record_operational_event("steam", "free_promotions_failed", "A detecção de ofertas gratuitas da Steam falhou.", "warning")
 
         sent = 0
+        metadata_app_ids = []
         async with SessionLocal() as session:
             # Cada servidor que iniciou o serviço recebe automaticamente todas
             # as ofertas encontradas. Não há filtros nem cadastro de jogos.
@@ -319,7 +364,7 @@ async def _scan_once_unlocked():
                 # Cria/atualiza o Game antes de enriquecer: assim _enrich_popular_tags
                 # consegue persistir tags e status também para jogos recém-descobertos.
                 _, is_low = await save_offer(session, item)
-                await _enrich_popular_tags(session, steam, item)
+                metadata_app_ids.append(item["app_id"])
                 if sources_ok == 2:
                     session.add(CurrentPromotion(
                         app_id=item["app_id"], original_cents=item["original_cents"],
@@ -350,9 +395,8 @@ async def _scan_once_unlocked():
                                     genres_checked_at=utcnow() if item.get("metadata_checked") else None)
                         session.add(game)
                         await session.flush()
-                    # O registro já existe antes da consulta, então o status
-                    # found/empty/error e o horário são persistidos corretamente.
-                    await _enrich_popular_tags(session, steam, item)
+                    # O enriquecimento de tags é adiado até depois do commit do snapshot.
+                    metadata_app_ids.append(item["app_id"])
                     game = await session.get(Game, item["app_id"])
                     if game is not None:
                         game.name = item["name"]
@@ -384,9 +428,15 @@ async def _scan_once_unlocked():
                             await enqueue_guild_free_promotion(session, config, item)
                     await session.flush()
 
-            # Reclassifica gradualmente o catálogo antigo sem depender de novas promoções.
-            await _backfill_missing_genres(session, steam, limit=10)
+            # Confirma preços/ofertas antes de qualquer chamada externa de metadados.
             await session.commit()
+
+        # Tags e gêneros são enriquecimento secundário: nunca devem atrasar a
+        # publicação do snapshot que alimenta o dashboard.
+        try:
+            await _enrich_metadata_after_snapshot(steam, metadata_app_ids)
+        except Exception:
+            log.exception("Enriquecimento secundário falhou; snapshot principal já foi confirmado.")
 
         # A intenção de entrega já está persistida. Falhas ficam pendentes
         # para uma tentativa posterior, sem reverter o ciclo de preços.
