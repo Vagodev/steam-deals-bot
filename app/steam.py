@@ -233,7 +233,7 @@ class SteamClient:
         if candidates == 0:
             raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
 
-        complete = failed_details == 0
+        complete = failed_details == 0 and not budget_exhausted
         log.info(
             "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, %s falhas de detalhes",
             candidates, len(found), failed_details,
@@ -249,6 +249,8 @@ class SteamClient:
         """
         found = {}
         specials_page_complete = False
+        self._crawl_appdetails_requests = 0
+        self.specials_checked_app_ids = set()
         try:
             page_items, specials_page_complete = await self.specials_page_batches()
             for item in page_items:
@@ -345,6 +347,8 @@ class SteamClient:
                         break
                     if len(items) < settings.page_size:
                         break
+                    if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
+                        budget_exhausted = True
                     if budget_exhausted:
                         break
                     await asyncio.sleep(settings.request_delay_seconds)
