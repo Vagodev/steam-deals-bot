@@ -170,6 +170,7 @@ class SteamClient:
                 "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 "categories": [str(x.get("description", "")).strip() for x in item.get("categories", []) if isinstance(x, dict) and x.get("description")],
                 "genres": [str(x.get("description", "")).strip() for x in item.get("genres", []) if isinstance(x, dict) and x.get("description")],
+                "metadata_checked": bool(item.get("metadata_checked", False)),
             }
         except (TypeError, ValueError):
             return None
