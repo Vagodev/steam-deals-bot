@@ -182,7 +182,7 @@ class SteamClient:
         return [x for item in data.get("specials", {}).get("items", []) if (x := self.normalize(item))]
 
     async def specials_page_batches(self):
-        """Coleta os cards reais da página /specials e valida preços via App Details em BRL."""
+        """Coleta /specials; usa lotes de preço quando habilitados, com fallback seguro."""
         import re
         from bs4 import BeautifulSoup
 
@@ -201,37 +201,46 @@ class SteamClient:
         found = {}
         self.specials_checked_app_ids = set()
         self._crawl_appdetails_requests = 0
-        candidates = 0
+        candidates = []
         self.last_crawl_budget_reason = None
         failed_details = 0
         budget_exhausted = False
 
         for anchor in anchors:
-            match = re.search(r"/app/(\d+)", anchor.get("href", ""))
+            match = re.search(r"/app/(\\d+)", anchor.get("href", ""))
             if not match:
                 continue
             app_id = int(match.group(1))
             if app_id in self.specials_checked_app_ids:
                 continue
-
             sale_node = anchor.select_one(
                 "[aria-label*='desconto'], [aria-label*='discount'], "
                 "[class*='StoreSalePriceWidgetContainer']"
             )
             if not sale_node:
                 continue
+            self.specials_checked_app_ids.add(app_id)
+            candidates.append({
+                "app_id": app_id,
+                "name": anchor.select_one("img").get("alt") if anchor.select_one("img") else None,
+                "tiny_image": anchor.select_one("img").get("src") if anchor.select_one("img") else None,
+            })
 
+        use_batches = settings.appdetails_batch_prices_enabled and len(candidates) > 1
+        batch_size = settings.appdetails_batch_size if use_batches else 1
+        for offset in range(0, len(candidates), batch_size):
+            chunk = candidates[offset:offset + batch_size]
             if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
                 budget_exhausted = True
                 self.last_crawl_budget_reason = "legacy_request_cap"
                 break
-
-            candidates += 1
-            self.specials_checked_app_ids.add(app_id)
             try:
-                deal = await self.app_details(app_id)
-                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
-                    found[app_id] = deal
+                if use_batches and len(chunk) > 1:
+                    deals = await self.appdetails_price_batch(chunk)
+                    if getattr(self, "last_batch_failures", 0):
+                        failed_details += int(self.last_batch_failures)
+                else:
+                    deals = [await self.app_details(chunk[0]["app_id"])]
             except AppDetailsBudgetExceeded:
                 budget_exhausted = True
                 self.last_crawl_budget_reason = (
@@ -240,25 +249,33 @@ class SteamClient:
                 break
             except SteamAppDetailsBlocked:
                 self.last_crawl_blocked = True
-                failed_details += 1
+                failed_details += len(chunk)
                 break
             except (httpx.HTTPError, ValueError, TypeError) as exc:
-                failed_details += 1
-                log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
+                failed_details += len(chunk)
+                log.warning(
+                    "Steam AppDetails falhou para %s: %s",
+                    [item["app_id"] for item in chunk], type(exc).__name__,
+                )
+                continue
+
+            for deal in deals:
+                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
+                    found[deal["app_id"]] = deal
 
         self.last_crawl_budget_exhausted = budget_exhausted
         if budget_exhausted:
-            log.warning(
-                "Crawler Steam: orçamento AppDetails esgotado na página /specials.",
-            )
-
-        if candidates == 0:
+            log.warning("Crawler Steam: orçamento AppDetails esgotado na página /specials.")
+        if not candidates:
             raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
 
-        complete = failed_details == 0 and not budget_exhausted
+        complete = failed_details == 0 and not budget_exhausted and not self.last_crawl_blocked
         log.info(
-            "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, %s falhas de detalhes",
-            candidates, len(found), failed_details,
+            "Página Steam /specials: %s cards com desconto, %s ofertas BRL válidas, "
+            "%s falhas de detalhes; modo=%s, lotes=%s",
+            len(candidates), len(found), failed_details,
+            "batch" if use_batches else "individual",
+            getattr(self, "_crawl_appdetails_requests", 0),
         )
         return list(found.values()), complete
 
