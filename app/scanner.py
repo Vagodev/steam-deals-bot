@@ -282,7 +282,13 @@ async def _scan_once_unlocked():
         free_source_ok = False
         try:
             free_items = await steam.free_promotions()
-            free_source_ok = True
+            free_source_ok = getattr(steam, "last_free_promotions_complete", True)
+            if not free_source_ok:
+                await record_operational_event(
+                    "steam", "free_promotions_partial",
+                    "A validação de ofertas gratuitas foi interrompida pelo orçamento ou bloqueio; snapshot anterior preservado.",
+                    "warning",
+                )
         except Exception:
             log.exception("Falha na detecção de jogos temporariamente gratuitos")
             await record_operational_event("steam", "free_promotions_failed", "A detecção de ofertas gratuitas da Steam falhou.", "warning")
