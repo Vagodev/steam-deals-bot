@@ -155,3 +155,59 @@ def test_specials_page_respects_per_cycle_appdetails_budget(monkeypatch):
     assert complete is False
     assert client._crawl_appdetails_requests == 1
     assert len([call for call in client.client.calls if call[0].endswith("/api/appdetails")]) == 1
+
+
+
+@pytest.mark.parametrize("has_offer", [True, False])
+def test_paginated_specials_preserves_partial_results_when_budget_is_exhausted(
+    monkeypatch, has_offer
+):
+    monkeypatch.setattr(steam_module, "MAX_CRAWL_APPDETAILS_REQUESTS", 1)
+    monkeypatch.setattr(steam_module.settings, "max_scan_pages", 1)
+    monkeypatch.setattr(steam_module.settings, "page_size", 50)
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+
+    class BudgetClient:
+        def __init__(self):
+            self.appdetails_calls = 0
+
+        async def get(self, url, params):
+            if url.endswith("/search/results/"):
+                return FakeResponse({"items": [
+                    {"name": "Game One", "logo": "https://cdn.example/steam/apps/111/logo.jpg"},
+                    {"name": "Game Two", "logo": "https://cdn.example/steam/apps/222/logo.jpg"},
+                ]})
+            if url.endswith("/api/appdetails"):
+                self.appdetails_calls += 1
+                app_id = int(params["appids"])
+                if not has_offer:
+                    return FakeResponse({str(app_id): {"success": True, "data": {"name": "No offer"}}})
+                return FakeResponse({str(app_id): {
+                    "success": True,
+                    "data": {
+                        "name": "Game One",
+                        "price_overview": {
+                            "currency": "BRL", "initial": 1000, "final": 500,
+                            "discount_percent": 50,
+                        },
+                    },
+                }})
+            raise AssertionError(f"Unexpected endpoint: {url}")
+
+    client = object.__new__(SteamClient)
+    client.client = BudgetClient()
+
+    async def partial_specials_page():
+        client._crawl_appdetails_requests = 0
+        client.specials_checked_app_ids = set()
+        return [], False
+
+    client.specials_page_batches = partial_specials_page
+    results = asyncio.run(client.paginated_specials())
+
+    assert client._crawl_appdetails_requests == 1
+    assert client.client.appdetails_calls == 1
+    assert len(results) == (1 if has_offer else 0)
+    assert client.last_crawl_complete is False
+    if has_offer:
+        assert results[0]["app_id"] == 111
