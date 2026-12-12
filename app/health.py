@@ -16,8 +16,8 @@ _started_at = datetime.now(timezone.utc)
 _scan = {
     "running": False, "last_started_at": None, "last_completed_at": None,
     "last_duration_seconds": None, "last_found": 0, "last_sent": 0,
-    "last_error": None, "consecutive_errors": 0, "total_cycles": 0,
-    "total_errors": 0,
+    "last_error": None, "last_skipped_at": None,
+    "consecutive_errors": 0, "total_cycles": 0, "total_errors": 0,
 }
 
 
@@ -37,6 +37,15 @@ def scan_completed(result, duration):
         "consecutive_errors": 0,
     })
     _scan["total_cycles"] += 1
+
+
+def scan_skipped(duration):
+    """Record lock contention without counting it as a completed scan."""
+    _scan.update({
+        "running": True,
+        "last_skipped_at": datetime.now(timezone.utc).isoformat(),
+        "last_duration_seconds": round(duration, 2),
+    })
 
 
 def scan_failed(error):

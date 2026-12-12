@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import random
 import time
 from datetime import timedelta
 from datetime import datetime
@@ -13,7 +14,7 @@ from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAle
 from app.steam import SteamClient
 from app.repository import save_offer, offer_key
 from app.discord_bot import bot, build_embed, brl
-from app.health import scan_started, scan_completed, scan_failed, scan_stopped, record_operational_event
+from app.health import scan_started, scan_completed, scan_failed, scan_skipped, scan_stopped, record_operational_event
 from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, enqueue_guild_free_promotion, enqueue_legacy_promotion, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
@@ -402,6 +403,14 @@ async def _scan_once_unlocked():
                 budget.rate_limit_events, budget.forbidden_events,
                 budget.elapsed_seconds, budget.remaining_seconds,
             )
+        log.info(
+            "Scanner AppDetails tráfego: chamadas_individuais=%s chamadas_batch=%s "
+            "appids_batch=%s fallbacks_individuais=%s.",
+            getattr(steam, "_appdetails_individual_requests", 0),
+            getattr(steam, "_appdetails_batch_requests", 0),
+            getattr(steam, "_appdetails_batch_appids", 0),
+            getattr(steam, "_appdetails_batch_fallbacks", 0),
+        )
         await steam.close()
 
 
@@ -551,6 +560,15 @@ async def scanner_loop():
             cycle_started = time.monotonic()
             try:
                 result = await scan_once()
+                if isinstance(result, dict) and result.get("skipped") == "scanner_lock_held":
+                    scan_skipped(time.monotonic() - cycle_started)
+                    retry_delay = random.uniform(30.0, 60.0)
+                    log.info(
+                        "Scanner aguardando %.1fs antes de tentar novamente após lock ocupado.",
+                        retry_delay,
+                    )
+                    await asyncio.sleep(retry_delay)
+                    continue
                 scan_completed(result, time.monotonic() - cycle_started)
             except asyncio.CancelledError:
                 raise
