@@ -376,10 +376,15 @@ class SteamClient:
                 )
                 break
 
-        if successful_sweeps == 0:
+        # Esgotar o orçamento é um encerramento controlado, não uma falha
+        # de transporte. Preserve os resultados já validados mesmo quando a
+        # primeira ordenação é interrompida antes de completar uma varredura.
+        if successful_sweeps == 0 and not budget_exhausted:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
 
-        self.last_crawl_complete = specials_page_complete or successful_sweeps >= 3
+        self.last_crawl_complete = (
+            specials_page_complete or successful_sweeps >= 3
+        ) and not budget_exhausted
         if failed_sweeps:
             log.warning("Crawler Steam: %s ordenações falharam; snapshot só será atualizado com cobertura mínima.", failed_sweeps)
         log.info(
