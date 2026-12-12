@@ -44,14 +44,12 @@ def test_appdetails_requests_share_the_configured_minimum_interval(monkeypatch):
     assert app_ids == [100, 200]
     assert first["100"]["success"] is True
     assert second["200"]["success"] is True
-    assert steam_rate_defaults_are_conservative()
 
 
-def steam_rate_defaults_are_conservative():
+def test_default_appdetails_budget_is_conservative():
     from app.config import settings
-    return (
-        settings.appdetails_requests_per_window == 120
-        and settings.appdetails_window_seconds == 300
-        and settings.appdetails_min_interval_seconds >= 2.0
-        and settings.appdetails_cycle_timeout_seconds == 480
-    )
+
+    assert settings.appdetails_requests_per_window == 120
+    assert settings.appdetails_window_seconds == 300
+    assert settings.appdetails_min_interval_seconds >= 2.0
+    assert settings.appdetails_cycle_timeout_seconds == 480
