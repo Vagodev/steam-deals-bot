@@ -1,4 +1,5 @@
 import hmac
+import hashlib
 import json
 import time
 from collections import defaultdict
@@ -131,7 +132,7 @@ def record_login_failure(client_key: str, now: float | None = None) -> None:
     if len(_login_attempts) > 1024:
         oldest = sorted(_login_attempts, key=lambda key: _login_attempts[key][-1] if _login_attempts[key] else current)
         for key in oldest[:len(_login_attempts) - 1024]:
-            await persistent_login_retry_after(key, clear=True)
+            _login_attempts.pop(key, None)
 
 
 def clear_login_failures(client_key: str) -> None:
@@ -245,7 +246,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
     valid_user = hmac.compare_digest(username.encode(), settings.dashboard_username.encode())
     valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password.encode(), settings.dashboard_password.encode())
     if valid_user and valid_password:
-        _login_attempts.pop(key, None)
+        await persistent_login_retry_after(key, clear=True)
         request.session.clear()
         request.session["authenticated"] = True
         return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
