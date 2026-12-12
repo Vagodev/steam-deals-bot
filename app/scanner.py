@@ -266,7 +266,7 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
         "Enriquecimento secundário concluído após snapshot: tags Steam=%s, consultas ITAD=%s, gêneros=%s.",
         tags_checked, itad_checked, genres_checked,
     )
-    return {"tags_checked": tags_checked, "itad_checked": itad_checked, "genres_checked": genres_checked}
+    return {"tags_checked": tags_checked, "genres_checked": genres_checked}
 
 
 DAILY_MAINTENANCE_TIMEZONE = ZoneInfo("America/Sao_Paulo")
