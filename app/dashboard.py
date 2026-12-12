@@ -84,17 +84,24 @@ def _game_type_predicate(game_type: str):
 
     all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
     all_genres = {alias for values in GAME_TYPE_GENRES.values() for alias in values}
-    selected_tags = all_aliases if game_type == "other" else set(aliases or ())
-    selected_genres = all_genres if game_type == "other" else set(GAME_TYPE_GENRES.get(game_type, ()))
-    if not selected_tags and not selected_genres:
-        return None
-    tag_patterns = {pattern for alias in selected_tags for pattern in _tag_search_patterns(alias)}
-    genre_patterns = {pattern for alias in selected_genres for pattern in _tag_search_patterns(alias)}
-    conditions = [func.lower(Game.popular_tags).like(f'%"{pattern}"%') for pattern in tag_patterns]
-    conditions.extend(func.lower(Game.genres).like(f'%"{pattern}"%') for pattern in genre_patterns)
-    combined = or_(*conditions)
-    return not_(combined) if game_type == "other" else combined
 
+    def matches(column, aliases_to_match):
+        patterns = {pattern for alias in aliases_to_match for pattern in _tag_search_patterns(alias)}
+        return or_(*(func.lower(column).like(f\'%"{pattern}"%\') for pattern in patterns)) if patterns else None
+
+    any_tag_match = matches(Game.popular_tags, all_aliases)
+    if game_type == "other":
+        any_genre_match = matches(Game.genres, all_genres)
+        return not_(or_(any_tag_match, any_genre_match))
+
+    selected_tag_match = matches(Game.popular_tags, set(aliases or ()))
+    selected_genre_match = matches(Game.genres, set(GAME_TYPE_GENRES.get(game_type, ())))
+    if selected_tag_match is None:
+        return selected_genre_match
+    if selected_genre_match is None:
+        return selected_tag_match
+    # Genres are a fallback only when no recognized community tag exists.
+    return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match)
 
 
 
