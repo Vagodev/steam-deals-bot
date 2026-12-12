@@ -7,6 +7,7 @@ from app.config import settings
 BASE = "https://store.steampowered.com"
 log = logging.getLogger(__name__)
 APPDETAILS_MIN_INTERVAL_SECONDS = 1.6  # margem abaixo de 200 requisições por 5 minutos
+MAX_CRAWL_APPDETAILS_REQUESTS = 300  # orçamento por ciclo para evitar varreduras de dezenas de minutos
 
 class SteamClient:
     def __init__(self):
@@ -17,8 +18,7 @@ class SteamClient:
         self._steamspy_last_request = 0.0
         self._appdetails_lock = asyncio.Lock()
         self._appdetails_last_request = 0.0
-        self._appdetails_lock = asyncio.Lock()
-        self._appdetails_last_request = 0.0
+        self._crawl_appdetails_requests = 0
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -189,8 +189,10 @@ class SteamClient:
 
         found = {}
         self.specials_checked_app_ids = set()
+        self._crawl_appdetails_requests = 0
         candidates = 0
         failed_details = 0
+        budget_exhausted = False
 
         for anchor in anchors:
             match = re.search(r"/app/(\d+)", anchor.get("href", ""))
@@ -207,8 +209,13 @@ class SteamClient:
             if not sale_node:
                 continue
 
+            if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
+                budget_exhausted = True
+                break
+
             candidates += 1
             self.specials_checked_app_ids.add(app_id)
+            self._crawl_appdetails_requests += 1
             try:
                 deal = await self.app_details(app_id)
                 if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
@@ -216,7 +223,12 @@ class SteamClient:
             except (httpx.HTTPError, ValueError, TypeError) as exc:
                 failed_details += 1
                 log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
-            await asyncio.sleep(settings.request_delay_seconds)
+
+        if budget_exhausted:
+            log.warning(
+                "Crawler Steam: orçamento de %s consultas AppDetails atingido na página /specials.",
+                MAX_CRAWL_APPDETAILS_REQUESTS,
+            )
 
         if candidates == 0:
             raise ValueError("A página /specials não apresentou cards com desconto reconhecíveis")
@@ -253,8 +265,11 @@ class SteamClient:
         )
         successful_sweeps = 0
         failed_sweeps = 0
+        budget_exhausted = self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS
 
         for sort_by in sort_orders:
+            if budget_exhausted:
+                break
             sweep_name = sort_by or "Relevance"
             sweep_ok = False
             sweep_complete = True
@@ -302,6 +317,11 @@ class SteamClient:
                         if not app_id or app_id in checked_ids:
                             continue
                         checked_ids.add(app_id)
+                        if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
+                            budget_exhausted = True
+                            sweep_complete = False
+                            break
+                        self._crawl_appdetails_requests += 1
                         try:
                             normalized = await self.app_details(app_id)
                         except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -318,13 +338,14 @@ class SteamClient:
                         ):
                             found[app_id] = normalized
                         page_count += 1
-                        await asyncio.sleep(settings.request_delay_seconds)
                     sweep_found += page_count
 
                     total = int(payload.get("total", payload.get("total_count", 0)) or 0)
                     if total and (page + 1) * settings.page_size >= total:
                         break
                     if len(items) < settings.page_size:
+                        break
+                    if budget_exhausted:
                         break
                     await asyncio.sleep(settings.request_delay_seconds)
                 except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -344,6 +365,12 @@ class SteamClient:
                 sweep_name, sweep_found,
                 "completa" if sweep_ok and sweep_complete else "parcial/falhou",
             )
+            if budget_exhausted:
+                log.warning(
+                    "Crawler Steam: orçamento de %s consultas AppDetails atingido; encerrando varreduras complementares.",
+                    MAX_CRAWL_APPDETAILS_REQUESTS,
+                )
+                break
 
         if successful_sweeps == 0:
             raise RuntimeError("Todas as varreduras paginadas de promoções da Steam falharam")
