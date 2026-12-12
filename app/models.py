@@ -15,6 +15,8 @@ class Game(Base):
     categories: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     popular_tags: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     genres: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    itad_tags: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    itad_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     popular_tags_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     popular_tags_status: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False)
