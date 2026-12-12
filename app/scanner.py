@@ -167,6 +167,27 @@ async def _enrich_popular_tags(session, steam, item):
     return tags
 
 
+async def _enrich_itad_tags(session, steam, app_id):
+    """Fetch ITAD tags once per game per 30 days; failures retry after one day."""
+    game = await session.get(Game, int(app_id))
+    if game is None:
+        return []
+    if game.itad_checked_at and utcnow() - game.itad_checked_at < timedelta(days=30):
+        try:
+            return json.loads(game.itad_tags or "[]")
+        except (TypeError, ValueError):
+            pass
+    try:
+        tags = await steam.itad_tags(app_id)
+        game.itad_tags = json.dumps(tags, ensure_ascii=False)
+        game.itad_checked_at = utcnow()
+        return tags
+    except Exception as exc:
+        game.itad_checked_at = utcnow() - timedelta(days=29)
+        log.warning("Consulta ITAD falhou para AppID %s: %s", app_id, type(exc).__name__)
+        return []
+
+
 async def _backfill_missing_genres(session, steam, limit=10):
     """Preenche gêneros de jogos já catalogados em lotes pequenos e limitados."""
     cutoff = utcnow() - timedelta(days=30)
@@ -207,6 +228,7 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
         return {"tags_checked": 0, "genres_checked": 0}
 
     tags_checked = 0
+    itad_checked = 0
     genres_checked = 0
     async with SessionLocal() as session:
         for app_id in unique_ids:
@@ -216,6 +238,14 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
             except Exception as exc:
                 log.warning(
                     "Enriquecimento secundário de tags falhou para AppID %s: %s",
+                    app_id, type(exc).__name__,
+                )
+            try:
+                await _enrich_itad_tags(session, steam, app_id)
+                itad_checked += 1
+            except Exception as exc:
+                log.warning(
+                    "Enriquecimento ITAD falhou para AppID %s: %s",
                     app_id, type(exc).__name__,
                 )
 
@@ -234,10 +264,10 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
         await session.commit()
 
     log.info(
-        "Enriquecimento secundário concluído após snapshot: tags=%s gêneros=%s.",
-        tags_checked, genres_checked,
+        "Enriquecimento secundário concluído após snapshot: tags Steam=%s, consultas ITAD=%s, gêneros=%s.",
+        tags_checked, itad_checked, genres_checked,
     )
-    return {"tags_checked": tags_checked, "genres_checked": genres_checked}
+    return {"tags_checked": tags_checked, "itad_checked": itad_checked, "genres_checked": genres_checked}
 
 
 DAILY_MAINTENANCE_TIMEZONE = ZoneInfo("America/Sao_Paulo")
