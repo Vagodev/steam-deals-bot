@@ -245,7 +245,7 @@ DAILY_CLEANUP_KEY = "daily_cleanup_date"
 
 
 async def run_daily_cleanup():
-    """Apaga snapshots/históricos diariamente; preserva cadastros e deduplicação."""
+    """Prunes historical observations daily while preserving the last valid snapshots."""
     local_today = datetime.now(DAILY_MAINTENANCE_TIMEZONE).date().isoformat()
     cutoff = utcnow() - timedelta(days=30)
     async with SessionLocal() as session:
@@ -256,8 +256,8 @@ async def run_daily_cleanup():
         # O advisory lock do scanner serializa esta rotina entre instâncias.
         await session.execute(delete(Offer))
         await session.execute(delete(PriceObservation))
-        await session.execute(delete(CurrentPromotion))
-        await session.execute(delete(CurrentFreePromotion))
+        # Current snapshots are deliberately retained here. They are replaced
+        # transactionally only after a complete Steam collection succeeds.
         await session.execute(
             delete(OperationalEvent).where(OperationalEvent.created_at < cutoff)
         )
@@ -288,7 +288,7 @@ async def run_daily_cleanup():
             state.value = local_today
         await session.commit()
         log.info(
-            "Limpeza diária concluída (%s): ofertas/histórico/snapshots limpos; eventos >30 dias e %s itens terminais da outbox removidos.",
+            "Limpeza diária concluída (%s): observações históricas limpas; snapshots atuais preservados; eventos >30 dias e %s itens terminais da outbox removidos.",
             local_today, pruned_outbox_count,
         )
         return {"skipped": False, "date": local_today}
