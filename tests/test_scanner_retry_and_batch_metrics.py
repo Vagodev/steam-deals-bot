@@ -118,3 +118,78 @@ def test_batch_telemetry_counts_requests_appids_and_individual_fallbacks(monkeyp
     assert fallback_appids == [730]
     # The mocked app_details bypasses the HTTP request layer that increments this counter.
     assert client._appdetails_individual_requests == 0
+
+
+class FakeMetadataSession:
+    def __init__(self):
+        self.commits = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def commit(self):
+        self.commits += 1
+
+
+def test_secondary_metadata_enrichment_is_bounded_and_skips_exhausted_genre_budget(monkeypatch):
+    session = FakeMetadataSession()
+    checked = []
+    backfill_calls = []
+
+    class Budget:
+        remaining_seconds = 5.0
+
+    class Steam:
+        _appdetails_budget = Budget()
+
+    async def fake_enrich(_session, _steam, item):
+        checked.append(item["app_id"])
+        return []
+
+    async def fake_backfill(*args, **kwargs):
+        backfill_calls.append(True)
+        return 0
+
+    monkeypatch.setattr(scanner_module, "SessionLocal", lambda: session)
+    monkeypatch.setattr(scanner_module, "_enrich_popular_tags", fake_enrich)
+    monkeypatch.setattr(scanner_module, "_backfill_missing_genres", fake_backfill)
+
+    result = asyncio.run(scanner_module._enrich_metadata_after_snapshot(
+        Steam(), [1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    ))
+
+    assert checked == list(range(1, 11))
+    assert result == {"tags_checked": 10, "genres_checked": 0}
+    assert backfill_calls == []
+    assert session.commits == 1
+
+
+def test_secondary_metadata_enrichment_runs_genre_backfill_with_budget_remaining(monkeypatch):
+    session = FakeMetadataSession()
+    backfill_calls = []
+
+    class Budget:
+        remaining_seconds = 45.0
+
+    class Steam:
+        _appdetails_budget = Budget()
+
+    async def fake_enrich(*args, **kwargs):
+        return []
+
+    async def fake_backfill(_session, _steam, limit):
+        backfill_calls.append(limit)
+        return 3
+
+    monkeypatch.setattr(scanner_module, "SessionLocal", lambda: session)
+    monkeypatch.setattr(scanner_module, "_enrich_popular_tags", fake_enrich)
+    monkeypatch.setattr(scanner_module, "_backfill_missing_genres", fake_backfill)
+
+    result = asyncio.run(scanner_module._enrich_metadata_after_snapshot(Steam(), [440]))
+
+    assert result == {"tags_checked": 1, "genres_checked": 3}
+    assert backfill_calls == [10]
+    assert session.commits == 1
