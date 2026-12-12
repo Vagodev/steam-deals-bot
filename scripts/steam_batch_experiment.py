@@ -1,12 +1,11 @@
 """Manual live experiment: compare batched and individual Steam AppDetails prices.
 
-This is diagnostic-only. It does not alter the production crawler or its rate budget.
-The probe makes one 2-AppID batch request and two individual requests, spacing
-all AppDetails requests by at least two seconds.
+Diagnostic-only: this does not alter the production crawler or its rate budget.
+Tests batch sizes 2 and 5 against individual BRL AppDetails results, spacing every
+AppDetails request by at least two seconds.
 """
 import asyncio
 import re
-from pathlib import Path
 
 import httpx
 
@@ -20,8 +19,7 @@ def price_signature(payload, app_id):
     entry = payload.get(str(app_id)) or {}
     if entry.get("success") is not True:
         raise AssertionError(f"AppDetails returned success={entry.get('success')} for AppID {app_id}")
-    data = entry.get("data") or {}
-    price = data.get("price_overview")
+    price = (entry.get("data") or {}).get("price_overview")
     if not isinstance(price, dict):
         raise AssertionError(f"AppID {app_id} has no price_overview")
     signature = {
@@ -37,67 +35,79 @@ def price_signature(payload, app_id):
     return signature
 
 
+async def spaced_get(client, url, *, params, previous_request_at):
+    loop = asyncio.get_running_loop()
+    if previous_request_at[0] is not None:
+        elapsed = loop.time() - previous_request_at[0]
+        if elapsed < MIN_INTERVAL_SECONDS:
+            await asyncio.sleep(MIN_INTERVAL_SECONDS - elapsed)
+    response = await client.get(url, params=params)
+    previous_request_at[0] = loop.time()
+    return response
+
+
 async def main():
     headers = {
         "User-Agent": "Mozilla/5.0 (compatible; SteamDealsBotBatchProbe/1.0)",
         "Referer": f"{BASE}/specials/",
     }
+    last_request_at = [None]
     async with httpx.AsyncClient(timeout=25, headers=headers, follow_redirects=True) as client:
         page = await client.get(
             f"{BASE}/specials/",
             params={"cc": COUNTRY, "l": LANGUAGE},
         )
         page.raise_for_status()
-        app_ids = list(dict.fromkeys(re.findall(r"/app/(\d+)", page.text)))[:2]
-        if len(app_ids) != 2:
-            raise AssertionError(f"Could not find two AppIDs on Steam Specials (found {app_ids})")
+        app_ids = list(dict.fromkeys(re.findall(r"/app/(\\d+)", page.text)))[:5]
+        if len(app_ids) != 5:
+            raise AssertionError(f"Could not find five AppIDs on Steam Specials (found {app_ids})")
         print(f"Selected AppIDs from live /specials/: {app_ids}")
 
-        batch_response = await client.get(
-            f"{BASE}/api/appdetails/",
-            params={
-                "appids": ",".join(app_ids),
-                "cc": COUNTRY,
-                "l": LANGUAGE,
-                "filters": "price_overview",
-            },
-        )
-        print(f"Batch HTTP status: {batch_response.status_code}")
-        batch_response.raise_for_status()
-        batch_payload = batch_response.json()
-        print(f"Batch response keys: {sorted(batch_payload.keys())}")
-
-        batch_signatures = {
-            app_id: price_signature(batch_payload, app_id)
-            for app_id in app_ids
-        }
-        print(f"Batch price signatures: {batch_signatures}")
-
         individual_signatures = {}
-        for index, app_id in enumerate(app_ids):
-            await asyncio.sleep(MIN_INTERVAL_SECONDS)
-            response = await client.get(
+        for app_id in app_ids:
+            response = await spaced_get(
+                client,
                 f"{BASE}/api/appdetails/",
-                params={
-                    "appids": app_id,
-                    "cc": COUNTRY,
-                    "l": LANGUAGE,
-                },
+                params={"appids": app_id, "cc": COUNTRY, "l": LANGUAGE},
+                previous_request_at=last_request_at,
             )
             response.raise_for_status()
             individual_signatures[app_id] = price_signature(response.json(), app_id)
-            print(f"Individual price for {app_id}: {individual_signatures[app_id]}")
+        print(f"Individual signatures: {individual_signatures}")
 
-        if batch_signatures != individual_signatures:
-            raise AssertionError(
-                "Batch prices differ from individual AppDetails responses: "
-                f"batch={batch_signatures}, individual={individual_signatures}"
+        for batch_size in (2, 5):
+            selected = app_ids[:batch_size]
+            response = await spaced_get(
+                client,
+                f"{BASE}/api/appdetails/",
+                params={
+                    "appids": ",".join(selected),
+                    "cc": COUNTRY,
+                    "l": LANGUAGE,
+                    "filters": "price_overview",
+                },
+                previous_request_at=last_request_at,
             )
+            print(f"Batch size {batch_size} HTTP status: {response.status_code}")
+            response.raise_for_status()
+            payload = response.json()
+            signatures = {
+                app_id: price_signature(payload, app_id)
+                for app_id in selected
+            }
+            expected = {app_id: individual_signatures[app_id] for app_id in selected}
+            print(f"Batch size {batch_size} signatures: {signatures}")
+            if signatures != expected:
+                raise AssertionError(
+                    f"Batch size {batch_size} differs from individual responses: "
+                    f"batch={signatures}, individual={expected}"
+                )
+            print(f"PASS: batch size {batch_size} exactly matches individual BRL prices")
 
         print(
-            "PASS: 2-AppID price_overview batch matches both individual BRL AppDetails responses. "
-            "This validates price parity only; it does not validate full metadata or justify "
-            "replacing individual AppDetails requests in the production crawler."
+            "EXPERIMENT PASS: batch sizes 2 and 5 match individual BRL prices. "
+            "This validates price parity only; full metadata remains outside this endpoint, "
+            "and larger batch sizes are not approved by this test."
         )
 
 
