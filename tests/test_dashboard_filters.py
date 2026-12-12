@@ -21,6 +21,18 @@ def test_classifier_returns_other_when_no_known_type_matches():
     assert dashboard.classify_game_types(["Atmospheric", "Great Soundtrack"]) == ["other"]
 
 
+def test_classifier_uses_official_genres_when_tags_do_not_match():
+    assert dashboard.classify_game_types(["Atmospheric"], ["RPG", "Indie"]) == ["rpg"]
+
+
+def test_classifier_keeps_popular_tags_as_primary_source():
+    assert dashboard.classify_game_types(["Action RPG"], ["Strategy"]) == ["rpg"]
+
+
+def test_classifier_maps_multiple_official_genres():
+    assert dashboard.classify_game_types([], ["Action", "Adventure", "Indie"]) == ["action", "adventure"]
+
+
 def test_sql_tag_patterns_cover_hyphen_and_space_variants():
     patterns = dashboard._tag_search_patterns("First-Person Shooter")
     assert "first-person shooter" in patterns

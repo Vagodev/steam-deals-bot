@@ -159,6 +159,7 @@ class SteamClient:
                 "header_image": item.get("large_capsule") or item.get("header_image") or item.get("tiny_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                 "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 "categories": [str(x.get("description", "")).strip() for x in item.get("categories", []) if isinstance(x, dict) and x.get("description")],
+                "genres": [str(x.get("description", "")).strip() for x in item.get("genres", []) if isinstance(x, dict) and x.get("description")],
             }
         except (TypeError, ValueError):
             return None
@@ -377,6 +378,18 @@ class SteamClient:
             response.raise_for_status()
         return response.json()
 
+    async def game_metadata(self, app_id):
+        """Obtém gêneros oficiais e categorias sem depender de o jogo estar em promoção."""
+        payload = await self._appdetails_payload(int(app_id))
+        entry = payload.get(str(app_id), {})
+        if not entry.get("success"):
+            return None
+        data = entry.get("data", {})
+        return {
+            "categories": [str(x.get("description", "")).strip() for x in data.get("categories", []) if isinstance(x, dict) and x.get("description")],
+            "genres": [str(x.get("description", "")).strip() for x in data.get("genres", []) if isinstance(x, dict) and x.get("description")],
+        }
+
     async def free_promotions(self, max_items=60):
         """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""
         import re
@@ -447,6 +460,8 @@ class SteamClient:
                     "final_cents": 0, "discount_percent": 100, "is_free": True,
                     "kind": kind, "ends_at": ends_at,
                     "categories": [str(x.get("description", "")).strip() for x in data.get("categories", []) if isinstance(x, dict) and x.get("description")],
+                    "genres": [str(x.get("description", "")).strip() for x in data.get("genres", []) if isinstance(x, dict) and x.get("description")],
+                    "metadata_checked": True,
                     "header_image": data.get("header_image") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
                     "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 })
@@ -484,4 +499,6 @@ class SteamClient:
             "original_price": p.get("initial"), "discount_percent": p.get("discount_percent"),
             "header_image": data.get("header_image"),
             "categories": data.get("categories", []),
+            "genres": data.get("genres", []),
+            "metadata_checked": True,
         })

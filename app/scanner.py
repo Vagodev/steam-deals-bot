@@ -166,6 +166,35 @@ async def _enrich_popular_tags(session, steam, item):
     return tags
 
 
+async def _backfill_missing_genres(session, steam, limit=10):
+    """Preenche gêneros de jogos já catalogados em lotes pequenos e limitados."""
+    cutoff = utcnow() - timedelta(days=30)
+    games = (await session.execute(
+        select(Game).where(
+            or_(Game.genres.is_(None), Game.genres == "[]", Game.genres == ""),
+            or_(Game.genres_checked_at.is_(None), Game.genres_checked_at < cutoff),
+        ).order_by(Game.app_id).limit(limit)
+    )).scalars().all()
+    updated = 0
+    for game in games:
+        try:
+            metadata = await steam.game_metadata(game.app_id)
+            if metadata is not None:
+                if metadata.get("genres"):
+                    game.genres = json.dumps(metadata["genres"], ensure_ascii=False)
+                    updated += 1
+                if metadata.get("categories") and not json.loads(game.categories or "[]"):
+                    game.categories = json.dumps(metadata["categories"], ensure_ascii=False)
+            game.genres_checked_at = utcnow()
+        except Exception as exc:
+            # Evita repetir o mesmo AppID em todo ciclo; tenta novamente no dia seguinte.
+            game.genres_checked_at = utcnow() - timedelta(days=29)
+            log.warning("Backfill de gêneros falhou para AppID %s: %s", game.app_id, type(exc).__name__)
+    if games:
+        log.info("Backfill de gêneros: %s jogos consultados, %s com gêneros oficiais encontrados.", len(games), updated)
+    return updated
+
+
 DAILY_MAINTENANCE_TIMEZONE = ZoneInfo("America/Sao_Paulo")
 DAILY_CLEANUP_KEY = "daily_cleanup_date"
 
@@ -309,7 +338,9 @@ async def _scan_once_unlocked():
                                     header_image=item["header_image"], store_url=item["store_url"],
                                     categories=json.dumps(item.get("categories") or [], ensure_ascii=False),
                                     popular_tags="[]", popular_tags_checked_at=None,
-                                    popular_tags_status="unknown")
+                                    popular_tags_status="unknown",
+                                    genres=json.dumps(item.get("genres") or [], ensure_ascii=False),
+                                    genres_checked_at=utcnow() if item.get("metadata_checked") else None)
                         session.add(game)
                         await session.flush()
                     # O registro já existe antes da consulta, então o status
@@ -329,6 +360,10 @@ async def _scan_once_unlocked():
                             game.popular_tags = json.dumps(item["popular_tags"], ensure_ascii=False)
                             game.popular_tags_checked_at = utcnow()
                             game.popular_tags_status = "found"
+                        if item.get("genres"):
+                            game.genres = json.dumps(item["genres"], ensure_ascii=False)
+                        if item.get("metadata_checked"):
+                            game.genres_checked_at = utcnow()
                     observed_at = utcnow()
                     session.add(CurrentFreePromotion(
                         app_id=item["app_id"], kind=item["kind"],
@@ -341,6 +376,9 @@ async def _scan_once_unlocked():
                         for config in guild_configs:
                             await enqueue_guild_free_promotion(session, config, item)
                     await session.flush()
+
+            # Reclassifica gradualmente o catálogo antigo sem depender de novas promoções.
+            await _backfill_missing_genres(session, steam, limit=10)
             await session.commit()
 
         # A intenção de entrega já está persistida. Falhas ficam pendentes

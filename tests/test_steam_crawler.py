@@ -55,6 +55,7 @@ class FakeHttpClient:
                         "name": {440: "Team Fortress 2", 730: "Counter-Strike"}[app_id],
                         "price_overview": {"currency": "BRL", **prices[app_id]},
                         "header_image": f"https://cdn.example/{app_id}-header.jpg",
+                        "genres": [{"id": "1", "description": "Action"}, {"id": "3", "description": "RPG"}],
                     },
                 }
             })
@@ -94,6 +95,7 @@ def test_paginated_specials_parses_live_page_and_uses_brl_prices(monkeypatch):
     counter_strike = next(item for item in results if item["app_id"] == 730)
     assert counter_strike["final_cents"] == 2999
     assert counter_strike["original_cents"] == 3999
+    assert counter_strike["genres"] == ["Action", "RPG"]
 
 
 def test_app_details_rejects_non_brl_prices_for_brazil(monkeypatch):
