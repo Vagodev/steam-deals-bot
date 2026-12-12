@@ -106,7 +106,7 @@ def _game_type_predicate(game_type: str):
 
 
 async def persistent_login_retry_after(client_key: str, *, record_failure: bool = False, clear: bool = False) -> int:
-    """Read/update a shared login throttle; PostgreSQL advisory locks serialize each client key."""
+    """Atomically check/update the shared login throttle across application replicas."""
     now = time.time()
     client_hash = hmac.new(settings.session_secret.encode("utf-8"), client_key.encode("utf-8"), hashlib.sha256).hexdigest()
     async with SessionLocal() as session:
@@ -143,6 +143,9 @@ async def persistent_login_retry_after(client_key: str, *, record_failure: bool 
             retry_after = max(1, int(LOGIN_WINDOW_SECONDS - (now - attempts[0])))
         else:
             retry_after = 0
+            # The failed attempt is inserted before releasing the same lock
+            # used to check the limit, preventing concurrent requests from
+            # all passing the check against the same stale attempt count.
             if record_failure:
                 session.add(DashboardLoginAttempt(
                     client_key_hash=client_hash,
@@ -150,7 +153,6 @@ async def persistent_login_retry_after(client_key: str, *, record_failure: bool 
                 ))
         await session.commit()
         return retry_after
-
 
 def shell(title: str, body: str) -> str:
     return f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
@@ -205,18 +207,18 @@ async def login_page(request: Request):
 @router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
     key = request.client.host if request.client else "unknown"
-    retry = await persistent_login_retry_after(key)
+    valid_user = hmac.compare_digest(username.encode(), settings.dashboard_username.encode())
+    valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password.encode(), settings.dashboard_password.encode())
+    valid_credentials = valid_user and valid_password
+    retry = await persistent_login_retry_after(key, record_failure=not valid_credentials)
     if retry:
         return HTMLResponse(login_html('<p style="color:#ff7272">Muitas tentativas. Aguarde e tente novamente.</p>'),
                             status_code=429, headers={"Retry-After": str(retry)})
-    valid_user = hmac.compare_digest(username.encode(), settings.dashboard_username.encode())
-    valid_password = bool(settings.dashboard_password) and hmac.compare_digest(password.encode(), settings.dashboard_password.encode())
-    if valid_user and valid_password:
+    if valid_credentials:
         await persistent_login_retry_after(key, clear=True)
         request.session.clear()
         request.session["authenticated"] = True
         return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-    await persistent_login_retry_after(key, record_failure=True)
     return HTMLResponse(login_html('<p style="color:#ff7272">Credenciais inválidas.</p>'), status_code=401)
 
 
