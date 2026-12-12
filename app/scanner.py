@@ -461,6 +461,7 @@ async def scan_once():
                 text("SELECT set_config('application_name', :application_name, false)"),
                 {"application_name": application_name},
             )
+            backend_pid = await lock_connection.scalar(text("SELECT pg_backend_pid()"))
             acquired = await lock_connection.scalar(
                 text("SELECT pg_try_advisory_lock(:lock_key)"),
                 {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
@@ -486,8 +487,7 @@ async def scan_once():
 
         log.info(
             "Scanner lock adquirido (deployment=%s replica=%s pid=%s).",
-            deployment_id, replica_id,
-            await lock_connection.scalar(text("SELECT pg_backend_pid()")),
+            deployment_id, replica_id, backend_pid,
         )
         try:
             await run_daily_cleanup()
