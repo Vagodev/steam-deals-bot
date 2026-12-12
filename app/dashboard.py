@@ -243,8 +243,6 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
             query = query.where(Game.name.ilike(term))
         low, high = sorted((min_price_cents, max_price_cents))
         query = query.where(CurrentPromotion.final_cents >= low, CurrentPromotion.final_cents <= high)
-        if popular_tag.strip():
-            query = query.where(Game.popular_tags.like('%"' + popular_tag.strip()[:80] + '"%'))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -264,7 +262,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
         except (TypeError, ValueError):
             game_categories = []
         items.append({"app_id": int(game.app_id), "name": game.name, "image": game.header_image,
-                      "categories": game_categories, "popular_tags": json.loads(game.popular_tags or "[]"),
+                      "categories": game_categories,
                       "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"))],
                       "url": game.store_url, "discount": promotion.discount_percent,
                       "final_cents": promotion.final_cents, "original_cents": promotion.original_cents,
@@ -282,8 +280,6 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
         if q.strip():
             term = f"%{q.strip()[:100]}%"
             query = query.where(Game.name.ilike(term))
-        if popular_tag.strip():
-            query = query.where(Game.popular_tags.like('%"' + popular_tag.strip()[:80] + '"%'))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -298,7 +294,6 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
             "app_id": int(game.app_id), "name": game.name,
             "image": game.header_image, "url": game.store_url,
             "categories": json.loads(game.categories or "[]"),
-            "popular_tags": json.loads(game.popular_tags or "[]"),
             "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"))],
             "kind": promotion.kind,
             "kind_label": "Grátis para sempre" if promotion.kind == "free_to_keep" else "Fim de semana grátis",
