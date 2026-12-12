@@ -188,6 +188,31 @@ async def _enrich_itad_tags(session, steam, app_id):
         return []
 
 
+async def _backfill_itad_tags(session, steam, limit=10):
+    """Gradually enrich the full catalog, retrying missing/error results daily."""
+    if not settings.itad_api_key:
+        return 0
+    cutoff = utcnow() - timedelta(days=30)
+    games = (await session.execute(
+        select(Game).where(
+            or_(Game.itad_checked_at.is_(None), Game.itad_checked_at < cutoff),
+        ).order_by(Game.itad_checked_at.asc().nullsfirst(), Game.app_id).limit(limit)
+    )).scalars().all()
+    checked = 0
+    for game in games:
+        try:
+            tags = await steam.itad_tags(game.app_id)
+            game.itad_tags = json.dumps(tags, ensure_ascii=False)
+            game.itad_checked_at = utcnow()
+            checked += 1
+        except Exception as exc:
+            game.itad_checked_at = utcnow() - timedelta(days=29)
+            log.warning("Backfill ITAD falhou para AppID %s: %s", game.app_id, type(exc).__name__)
+    if games:
+        log.info("Backfill ITAD: %s jogos consultados; %s resultados válidos.", len(games), checked)
+    return checked
+
+
 async def _backfill_missing_genres(session, steam, limit=10):
     """Preenche gêneros de jogos já catalogados em lotes pequenos e limitados."""
     cutoff = utcnow() - timedelta(days=30)
@@ -240,14 +265,11 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
                     "Enriquecimento secundário de tags falhou para AppID %s: %s",
                     app_id, type(exc).__name__,
                 )
-            try:
-                await _enrich_itad_tags(session, steam, app_id)
-                itad_checked += 1
-            except Exception as exc:
-                log.warning(
-                    "Enriquecimento ITAD falhou para AppID %s: %s",
-                    app_id, type(exc).__name__,
-                )
+
+        try:
+            itad_checked = await _backfill_itad_tags(session, steam, limit=10)
+        except Exception:
+            log.exception("Backfill ITAD falhou após atualização do snapshot.")
 
         budget = getattr(steam, "_appdetails_budget", None)
         remaining = getattr(budget, "remaining_seconds", None) if budget is not None else None
