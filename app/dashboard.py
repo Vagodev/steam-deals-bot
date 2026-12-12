@@ -8,12 +8,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from sqlalchemy import select, func, desc
+from sqlalchemy import select, func, desc, delete, text
 from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Game, CurrentPromotion, CurrentFreePromotion
+from app.models import Game, CurrentPromotion, CurrentFreePromotion, DashboardLoginAttempt
 from app.calendar import EVENTS
 
 router = APIRouter()
@@ -131,11 +131,58 @@ def record_login_failure(client_key: str, now: float | None = None) -> None:
     if len(_login_attempts) > 1024:
         oldest = sorted(_login_attempts, key=lambda key: _login_attempts[key][-1] if _login_attempts[key] else current)
         for key in oldest[:len(_login_attempts) - 1024]:
-            _login_attempts.pop(key, None)
+            await persistent_login_retry_after(key, clear=True)
 
 
 def clear_login_failures(client_key: str) -> None:
     _login_attempts.pop(client_key, None)
+
+
+async def persistent_login_retry_after(client_key: str, *, record_failure: bool = False, clear: bool = False) -> int:
+    """Read/update a shared login throttle; PostgreSQL advisory locks serialize each client key."""
+    now = time.time()
+    client_hash = hashlib.sha256(client_key.encode("utf-8")).hexdigest()
+    async with SessionLocal() as session:
+        if session.bind.dialect.name == "postgresql":
+            lock_key = int.from_bytes(
+                hashlib.sha256(("dashboard-login:" + client_hash).encode("ascii")).digest()[:8],
+                byteorder="big", signed=True,
+            )
+            await session.execute(
+                text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                {"lock_key": lock_key},
+            )
+
+        await session.execute(delete(DashboardLoginAttempt).where(
+            DashboardLoginAttempt.attempted_at < now - (2 * LOGIN_WINDOW_SECONDS)
+        ))
+        if clear:
+            await session.execute(delete(DashboardLoginAttempt).where(
+                DashboardLoginAttempt.client_key_hash == client_hash
+            ))
+            await session.commit()
+            return 0
+
+        attempts = (await session.execute(
+            select(DashboardLoginAttempt.attempted_at)
+            .where(
+                DashboardLoginAttempt.client_key_hash == client_hash,
+                DashboardLoginAttempt.attempted_at >= now - LOGIN_WINDOW_SECONDS,
+            )
+            .order_by(DashboardLoginAttempt.attempted_at.asc())
+        )).scalars().all()
+
+        if len(attempts) >= LOGIN_ATTEMPT_LIMIT:
+            retry_after = max(1, int(LOGIN_WINDOW_SECONDS - (now - attempts[0])))
+        else:
+            retry_after = 0
+            if record_failure:
+                session.add(DashboardLoginAttempt(
+                    client_key_hash=client_hash,
+                    attempted_at=now,
+                ))
+        await session.commit()
+        return retry_after
 
 
 def shell(title: str, body: str) -> str:
@@ -191,7 +238,7 @@ async def login_page(request: Request):
 @router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
     key = request.client.host if request.client else "unknown"
-    retry = login_retry_after(key)
+    retry = await persistent_login_retry_after(key)
     if retry:
         return HTMLResponse(login_html('<p style="color:#ff7272">Muitas tentativas. Aguarde e tente novamente.</p>'),
                             status_code=429, headers={"Retry-After": str(retry)})
@@ -202,7 +249,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
         request.session.clear()
         request.session["authenticated"] = True
         return RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-    record_login_failure(key)
+    await persistent_login_retry_after(key, record_failure=True)
     return HTMLResponse(login_html('<p style="color:#ff7272">Credenciais inválidas.</p>'), status_code=401)
 
 
