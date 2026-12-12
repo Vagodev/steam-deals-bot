@@ -225,6 +225,8 @@ class SteamClient:
             self.specials_checked_app_ids.add(app_id)
             try:
                 deal = await self.app_details(app_id)
+                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
+                    found[app_id] = deal
             except AppDetailsBudgetExceeded:
                 budget_exhausted = True
                 break
@@ -232,8 +234,6 @@ class SteamClient:
                 self.last_crawl_blocked = True
                 failed_details += 1
                 break
-                if deal and deal["discount_percent"] > 0 and deal["original_cents"] > deal["final_cents"]:
-                    found[app_id] = deal
             except (httpx.HTTPError, ValueError, TypeError) as exc:
                 failed_details += 1
                 log.warning("Steam AppDetails falhou para %s: %s", app_id, type(exc).__name__)
@@ -264,6 +264,13 @@ class SteamClient:
         found = {}
         specials_page_complete = False
         self._crawl_appdetails_requests = 0
+        if not hasattr(self, "_appdetails_budget"):
+            self._appdetails_budget = AppDetailsRequestBudget(
+                max_requests=settings.appdetails_requests_per_window,
+                window_seconds=settings.appdetails_window_seconds,
+                min_interval_seconds=settings.appdetails_min_interval_seconds,
+                cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+            )
         self._appdetails_budget.reset_cycle()
         self.last_crawl_budget_exhausted = False
         self.last_crawl_blocked = False
