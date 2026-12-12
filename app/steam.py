@@ -344,7 +344,7 @@ class SteamClient:
                         raw_id = item.get("id") or item.get("appid")
                         if not raw_id:
                             logo = str(item.get("logo") or "")
-                            match = re.search(r"/apps/(\\d+)/", logo)
+                            match = re.search(r"/apps/(\d+)/", logo)
                             raw_id = match.group(1) if match else None
                         try:
                             app_id = int(raw_id) if raw_id else None
