@@ -201,6 +201,7 @@ class SteamClient:
         self.specials_checked_app_ids = set()
         self._crawl_appdetails_requests = 0
         candidates = 0
+        self.last_crawl_budget_reason = None
         failed_details = 0
         budget_exhausted = False
 
@@ -221,6 +222,7 @@ class SteamClient:
 
             if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
                 budget_exhausted = True
+                self.last_crawl_budget_reason = "legacy_request_cap"
                 break
 
             candidates += 1
@@ -231,6 +233,9 @@ class SteamClient:
                     found[app_id] = deal
             except AppDetailsBudgetExceeded:
                 budget_exhausted = True
+                self.last_crawl_budget_reason = (
+                    self._appdetails_budget.exhaustion_reason or "unknown_budget_exhaustion"
+                )
                 break
             except SteamAppDetailsBlocked:
                 self.last_crawl_blocked = True
@@ -276,6 +281,7 @@ class SteamClient:
         self._appdetails_budget.reset_cycle()
         self._appdetails_payload_cache = {}
         self.last_crawl_budget_exhausted = False
+        self.last_crawl_budget_reason = None
         self.last_crawl_blocked = False
         self.specials_checked_app_ids = set()
         try:
@@ -351,12 +357,16 @@ class SteamClient:
                         checked_ids.add(app_id)
                         if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
                             budget_exhausted = True
+                            self.last_crawl_budget_reason = "legacy_request_cap"
                             sweep_complete = False
                             break
                         try:
                             normalized = await self.app_details(app_id)
                         except AppDetailsBudgetExceeded:
                             budget_exhausted = True
+                            self.last_crawl_budget_reason = (
+                                self._appdetails_budget.exhaustion_reason or "unknown_budget_exhaustion"
+                            )
                             sweep_complete = False
                             break
                         except SteamAppDetailsBlocked:
@@ -388,6 +398,7 @@ class SteamClient:
                         break
                     if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
                         budget_exhausted = True
+                        self.last_crawl_budget_reason = "legacy_request_cap"
                     if budget_exhausted:
                         break
                     await asyncio.sleep(settings.request_delay_seconds)
@@ -431,10 +442,17 @@ class SteamClient:
         self.last_crawl_budget_exhausted = budget_exhausted
         self.last_crawl_complete = specials_page_complete or successful_sweeps >= 3
         if budget_exhausted:
+            reason = self.last_crawl_budget_reason or "unknown_budget_exhaustion"
+            reason_labels = {
+                "cycle_timeout": "prazo máximo do ciclo",
+                "legacy_request_cap": "teto adicional de segurança por quantidade de chamadas",
+            }
+            reason_label = reason_labels.get(reason, reason)
+            blocker = getattr(self._appdetails_budget, "exhaustion_blocker", None)
             log.warning(
-                "Crawler Steam: orçamento de %s consultas AppDetails esgotado; "
+                "Crawler Steam: orçamento AppDetails encerrado por %s (detalhe=%s); "
                 "varreduras complementares restantes não executadas.",
-                MAX_CRAWL_APPDETAILS_REQUESTS,
+                reason_label, blocker or "n/a",
             )
         if failed_sweeps:
             log.warning(
@@ -454,12 +472,20 @@ class SteamClient:
             successful_sweeps, len(found),
         )
         log.info(
-            "Steam AppDetails: %s chamadas iniciadas, %s na janela atual, %s eventos 429, %s bloqueios 403, %.1fs decorridos.",
+            "Steam AppDetails: chamadas=%s janela_atual=%s eventos_429=%s bloqueios_403=%s "
+            "duracao=%.1fs espera_total=%.1fs (janela=%.1fs intervalo=%.1fs cooldown=%.1fs) "
+            "motivo=%s bloqueio=%s.",
             self._appdetails_budget.total_requests,
             self._appdetails_budget.requests_in_window,
             self._appdetails_budget.rate_limit_events,
             self._appdetails_budget.forbidden_events,
             self._appdetails_budget.elapsed_seconds,
+            self._appdetails_budget.total_wait_seconds,
+            self._appdetails_budget.window_wait_seconds,
+            self._appdetails_budget.interval_wait_seconds,
+            self._appdetails_budget.cooldown_wait_seconds,
+            self.last_crawl_budget_reason or "none",
+            self._appdetails_budget.exhaustion_blocker or "none",
         )
         return list(found.values())
 

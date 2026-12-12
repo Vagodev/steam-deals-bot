@@ -33,6 +33,12 @@ class AppDetailsRequestBudget:
         self.total_requests = 0
         self.rate_limit_events = 0
         self.forbidden_events = 0
+        self.exhaustion_reason = None
+        self.exhaustion_blocker = None
+        self.total_wait_seconds = 0.0
+        self.window_wait_seconds = 0.0
+        self.interval_wait_seconds = 0.0
+        self.cooldown_wait_seconds = 0.0
 
     def reset_cycle(self):
         self._request_times.clear()
@@ -43,6 +49,12 @@ class AppDetailsRequestBudget:
         self.total_requests = 0
         self.rate_limit_events = 0
         self.forbidden_events = 0
+        self.exhaustion_reason = None
+        self.exhaustion_blocker = None
+        self.total_wait_seconds = 0.0
+        self.window_wait_seconds = 0.0
+        self.interval_wait_seconds = 0.0
+        self.cooldown_wait_seconds = 0.0
 
     @property
     def elapsed_seconds(self):
@@ -79,14 +91,22 @@ class AppDetailsRequestBudget:
                 now = self._clock()
                 remaining = self.cycle_timeout_seconds - (now - self._started_at)
                 if remaining <= 0:
+                    self.exhaustion_reason = "cycle_timeout"
+                    self.exhaustion_blocker = "deadline"
                     raise AppDetailsBudgetExceeded("time_budget_exhausted")
                 self._prune(now)
-                waits = [max(0.0, self._cooldown_until - now)]
+                waits = [(max(0.0, self._cooldown_until - now), "retry_after_cooldown")]
                 if self._last_request_at is not None:
-                    waits.append(max(0.0, self._last_request_at + self.min_interval_seconds - now))
+                    waits.append((
+                        max(0.0, self._last_request_at + self.min_interval_seconds - now),
+                        "minimum_interval",
+                    ))
                 if len(self._request_times) >= self.max_requests:
-                    waits.append(max(0.0, self._request_times[0] + self.window_seconds - now))
-                wait = max(waits)
+                    waits.append((
+                        max(0.0, self._request_times[0] + self.window_seconds - now),
+                        "sliding_window",
+                    ))
+                wait, blocker = max(waits, key=lambda item: item[0])
                 if wait <= 0:
                     started = self._clock()
                     self._request_times.append(started)
@@ -94,5 +114,14 @@ class AppDetailsRequestBudget:
                     self.total_requests += 1
                     return
                 if wait >= remaining:
+                    self.exhaustion_reason = "cycle_timeout"
+                    self.exhaustion_blocker = blocker
                     raise AppDetailsBudgetExceeded("time_budget_exhausted")
+                self.total_wait_seconds += wait
+                if blocker == "sliding_window":
+                    self.window_wait_seconds += wait
+                elif blocker == "minimum_interval":
+                    self.interval_wait_seconds += wait
+                elif blocker == "retry_after_cooldown":
+                    self.cooldown_wait_seconds += wait
                 await self._sleep(wait)

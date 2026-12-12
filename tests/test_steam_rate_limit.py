@@ -53,3 +53,26 @@ def test_default_appdetails_budget_is_conservative():
     assert settings.appdetails_window_seconds == 300
     assert settings.appdetails_min_interval_seconds >= 2.0
     assert settings.appdetails_cycle_timeout_seconds == 480
+
+
+
+def test_sliding_window_blocker_is_reported_when_it_outlives_cycle_deadline():
+    now = [0.0]
+
+    async def fake_sleep(seconds):
+        now[0] += seconds
+
+    async def scenario():
+        budget = AppDetailsRequestBudget(
+            max_requests=1, window_seconds=10, min_interval_seconds=0,
+            cycle_timeout_seconds=5, clock=lambda: now[0], sleep=fake_sleep,
+        )
+        await budget.acquire()
+        with pytest.raises(AppDetailsBudgetExceeded, match="time_budget_exhausted"):
+            await budget.acquire()
+        return budget
+
+    budget = asyncio.run(scenario())
+    assert budget.total_requests == 1
+    assert budget.exhaustion_reason == "cycle_timeout"
+    assert budget.exhaustion_blocker == "sliding_window"
