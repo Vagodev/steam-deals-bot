@@ -371,7 +371,7 @@ class SteamClient:
                             sweep_complete = False
                             break
                         try:
-                            if use_batches:
+                            if use_batches and len(chunk) > 1:
                                 deals = await self.appdetails_price_batch(chunk)
                                 if getattr(self, "last_batch_failures", 0):
                                     sweep_complete = False
