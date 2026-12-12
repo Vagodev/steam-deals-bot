@@ -57,6 +57,8 @@ def test_default_appdetails_budget_is_conservative():
     assert settings.appdetails_window_seconds == 300
     assert settings.appdetails_min_interval_seconds >= 2.0
     assert settings.appdetails_cycle_timeout_seconds == 480
+    assert settings.appdetails_batch_prices_enabled is False
+    assert settings.appdetails_batch_size == 5
 
 
 
