@@ -31,8 +31,8 @@ class _BatchClient:
                     "data": {
                         "price_overview": {
                             "currency": "BRL",
-                            "initial": 1000 + app_id,
-                            "final": 500 + app_id,
+                            "initial": 1000,
+                            "final": 500,
                             "discount_percent": 50,
                         }
                     },
