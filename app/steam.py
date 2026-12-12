@@ -619,7 +619,15 @@ class SteamClient:
                     try:
                         retry_after = max(1.0, float(raw))
                     except (TypeError, ValueError):
-                        pass
+                        from email.utils import parsedate_to_datetime
+                        from datetime import datetime, timezone
+                        try:
+                            retry_after = max(
+                                1.0,
+                                (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds(),
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            pass
                 self._appdetails_budget.defer(retry_after)
                 raise
             if status == 403:
@@ -651,6 +659,9 @@ class SteamClient:
                         raise ValueError("preço ou desconto inválido no lote")
                     if discount > 0 and final >= initial:
                         raise ValueError("desconto inconsistente no lote")
+                    expected_discount = round((initial - final) * 100 / initial)
+                    if abs(discount - expected_discount) > 1:
+                        raise ValueError("percentual de desconto inconsistente no lote")
                     deal = self.normalize({
                         "id": app_id,
                         "name": candidate.get("name") or data.get("name"),
