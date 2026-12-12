@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from sqlalchemy import select, func, desc, delete, text
+from sqlalchemy import select, func, desc, delete, text, or_
 from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
@@ -53,9 +53,9 @@ def _normalize_tag(value: str) -> str:
     return " ".join(str(value or "").casefold().replace("-", " ").replace("_", " ").split())
 
 
-def classify_game_types(popular_tags, genres=None) -> list[str]:
-    """Prioriza tags comunitárias; usa gêneros oficiais quando elas não classificam."""
-    tags = {_normalize_tag(tag) for tag in (popular_tags or [])}
+def classify_game_types(popular_tags, genres=None, itad_tags=None) -> list[str]:
+    """Combina tags Steam/SteamSpy/ITAD; usa gêneros oficiais como fallback."""
+    tags = {_normalize_tag(tag) for tag in [*(popular_tags or []), *(itad_tags or [])]}
     matched = [key for key, aliases in GAME_TYPE_TAGS.items()
                if any(_normalize_tag(alias) in tags for alias in aliases)]
     if matched:
@@ -85,22 +85,26 @@ def _game_type_predicate(game_type: str):
     all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
     all_genres = {alias for values in GAME_TYPE_GENRES.values() for alias in values}
 
-    def matches(column, aliases_to_match):
+    def matches(columns, aliases_to_match):
         patterns = {pattern for alias in aliases_to_match for pattern in _tag_search_patterns(alias)}
-        return or_(*(func.lower(column).like('%"' + pattern + '"%') for pattern in patterns)) if patterns else None
+        return or_(*(
+            func.lower(column).like('%"' + pattern + '"%')
+            for column in columns for pattern in patterns
+        )) if patterns else None
 
-    any_tag_match = matches(Game.popular_tags, all_aliases)
+    tag_columns = (Game.popular_tags, Game.itad_tags)
+    any_tag_match = matches(tag_columns, all_aliases)
+    any_genre_match = matches((Game.genres,), all_genres)
     if game_type == "other":
-        any_genre_match = matches(Game.genres, all_genres)
         return not_(or_(any_tag_match, any_genre_match))
 
-    selected_tag_match = matches(Game.popular_tags, set(aliases or ()))
-    selected_genre_match = matches(Game.genres, set(GAME_TYPE_GENRES.get(game_type, ())))
+    selected_tag_match = matches(tag_columns, set(aliases or ()))
+    selected_genre_match = matches((Game.genres,), set(GAME_TYPE_GENRES.get(game_type, ())))
     if selected_tag_match is None:
         return selected_genre_match
     if selected_genre_match is None:
         return selected_tag_match
-    # Genres are a fallback only when no recognized community tag exists.
+    # Genres remain a fallback only when no recognized community/ITAD tag exists.
     return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match))
 
 
@@ -270,7 +274,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
         query = select(CurrentPromotion, Game).join(Game, Game.app_id == CurrentPromotion.app_id)
         if q.strip():
             term = f"%{q.strip()[:100]}%"
-            query = query.where(Game.name.ilike(term))
+            query = query.where(or_(Game.name.ilike(term), Game.categories.ilike(term), Game.popular_tags.ilike(term), Game.itad_tags.ilike(term), Game.genres.ilike(term)))
         low, high = sorted((min_price_cents, max_price_cents))
         query = query.where(CurrentPromotion.final_cents >= low, CurrentPromotion.final_cents <= high)
         if game_type.strip() in GAME_TYPE_LABELS:
@@ -293,7 +297,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
             game_categories = []
         items.append({"app_id": int(game.app_id), "name": game.name, "image": game.header_image,
                       "categories": game_categories,
-                      "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"))],
+                      "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"), json.loads(game.itad_tags or "[]"))],
                       "url": game.store_url, "discount": promotion.discount_percent,
                       "final_cents": promotion.final_cents, "original_cents": promotion.original_cents,
                       "is_free": promotion.is_free,
