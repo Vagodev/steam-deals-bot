@@ -172,6 +172,7 @@ As mensagens são persistidas antes do envio e processadas pela fila com retenta
 | `DASHBOARD_PASSWORD` | Senha forte do dashboard; não existe senha padrão. |
 | `SESSION_SECRET` | Segredo aleatório de sessão, com pelo menos 32 caracteres. |
 | `COOKIE_SECURE` | Use `true` em produção com HTTPS. |
+| `ALLOWED_HOSTS` | Hosts permitidos, separados por vírgula. Inclua o domínio público do Railway e qualquer domínio personalizado. |
 | `SCAN_INTERVAL_SECONDS` | Intervalo de coleta; padrão 900. |
 | `MAX_SCAN_PAGES` | Limite de páginas; padrão 10. |
 | `PAGE_SIZE` | Itens por página; padrão 50. |
@@ -187,6 +188,10 @@ Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem inici
 - Gere um `SESSION_SECRET` aleatório e exclusivo para produção.
 - Mantenha `COOKIE_SECURE=true` quando estiver usando HTTPS.
 - O login possui limitação de tentativas por IP.
+- Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
+- Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
+- Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
+- Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
 - Requisições que alteram estado validam a origem (Origin/Referer).
 - Nunca envie tokens, senhas ou arquivos `.env` para o GitHub.
 

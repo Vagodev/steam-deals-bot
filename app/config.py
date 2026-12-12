@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     historical_low_alerts: bool = True
     timezone: str = "America/Sao_Paulo"
     log_level: str = "INFO"
+    allowed_hosts: str = "steam-deals-bot-production.up.railway.app,localhost,127.0.0.1"
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
 
     @field_validator("session_secret")
     @classmethod

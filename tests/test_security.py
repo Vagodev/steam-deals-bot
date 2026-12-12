@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.security import is_same_origin_request
+from app.security import is_same_origin_request, apply_security_headers, SECURITY_HEADERS
 from app.dashboard import (
     LOGIN_ATTEMPT_LIMIT,
     LOGIN_WINDOW_SECONDS,
@@ -56,3 +56,17 @@ def test_settings_reject_known_placeholder_session_secret():
 def test_settings_reject_known_placeholder_dashboard_password():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, dashboard_password="change-this-long-password")
+
+
+
+def test_security_headers_are_applied_to_responses():
+    from starlette.responses import Response
+
+    response = apply_security_headers(Response())
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+def test_allowed_hosts_setting_is_split_and_trimmed():
+    settings = Settings(_env_file=None, allowed_hosts="example.com, localhost,127.0.0.1")
+    assert settings.allowed_host_list == ["example.com", "localhost", "127.0.0.1"]
