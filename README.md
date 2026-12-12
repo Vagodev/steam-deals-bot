@@ -1,224 +1,273 @@
 # Steam Deals Bot
 
-Monitor de promoções da **Steam Brasil** com publicação automática no Discord. O projeto foi simplificado para ter apenas duas experiências: um painel público de observação (com login administrativo) e um bot Discord controlado por três comandos.
-
-- **Dashboard:** mostra a próxima grande promoção sazonal e os jogos que o coletor encontrou em promoção.
-- **Discord:** publica automaticamente as ofertas encontradas nos servidores que ativaram o serviço.
-- **Sem cadastro manual:** ninguém precisa adicionar AppIDs, escolher jogos, criar favoritos ou configurar alertas para receber as promoções.
+Monitor de promoções da **Steam Brasil**, com dashboard web e publicação automática no Discord. A aplicação coleta ofertas de forma centralizada, mantém snapshots no banco de dados e distribui promoções para os servidores que ativaram o serviço.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+## Funcionalidades
+
+- **Dashboard público:** ofertas com desconto, promoções gratuitas e calendário de grandes promoções sazonais.
+- **Busca e filtros:** pesquisa por nome, tipo de jogo e faixa de preço; ordenação por desconto, preço ou observação mais recente.
+- **Classificação de jogos:** utiliza marcadores populares da Steam e, como alternativa, gêneros oficiais disponíveis nos metadados.
+- **Discord por servidor:** cada servidor configura seu canal e pode iniciar, pausar ou retomar as publicações.
+- **Fila persistente:** mensagens são registradas antes do envio, com deduplicação, retentativas e dead-letter.
+- **Monitoramento operacional:** páginas administrativas para saúde do sistema, eventos e alertas.
+- **Coleta resiliente:** preserva o último snapshot válido quando uma varredura não atinge os critérios de sucesso.
+
 ## Prévia do projeto
 
-### Dashboard público
-
+### Dashboard
 ![Prévia do dashboard Steam Deals](docs/images/dashboard-preview.svg)
 
-### Publicação do bot no Discord
-
+### Publicação no Discord
 ![Exemplo de publicação do Steam Deals Bot no Discord](docs/images/discord-post-preview.svg)
 
-> As imagens acima são prévias ilustrativas do layout. Os nomes dos jogos, preços e horários são fictícios; a aplicação real exibe os dados coletados da Steam Brasil.
+> As imagens são prévias ilustrativas. Nomes, preços e horários exibidos nelas são fictícios; a aplicação real utiliza dados coletados da Steam Brasil.
 
-## Visão geral
+## Como funciona
 
-1. O serviço consulta automaticamente as ofertas públicas da Steam Brasil.
-2. Os resultados são armazenados no PostgreSQL.
-3. O dashboard apresenta a promoção sazonal em destaque e a lista atual de jogos em oferta.
-4. Cada servidor Discord escolhe um canal e liga, pausa ou retoma suas próprias publicações.
-5. A fila persistente de mensagens permite tentar novamente entregas que falharam temporariamente.
+1. O scanner consulta fontes públicas da Steam Store e reúne os jogos em promoção.
+2. Catálogo, observações e snapshots são persistidos no banco de dados.
+3. O dashboard apresenta os snapshots atuais e as informações sazonais cadastradas.
+4. Promoções elegíveis são enfileiradas para cada servidor Discord ativo.
+5. O entregador processa a fila e registra o resultado das tentativas.
 
-A coleta é centralizada: pausar as mensagens de um servidor **não** interrompe o monitoramento da Steam nem afeta os outros servidores.
+A coleta é centralizada: pausar as publicações de um servidor **não** interrompe o scanner nem afeta os demais servidores.
 
 ## Dashboard
 
-Acesse o domínio web configurado no Railway e entre com o usuário e a senha administrativos.
+A página inicial (/ ) é pública e não exige login.
 
-A página inicial concentra as informações essenciais:
+### Calendário de grandes promoções
+- Destaca uma promoção sazonal em andamento, quando houver.
+- Na ausência de promoção ativa, apresenta a próxima com data oficial cadastrada.
+- Mostra datas de início e fim e a contagem regressiva.
+- Não estima datas que ainda não foram anunciadas oficialmente.
 
-### Grande promoção Steam
-- Exibe uma promoção sazonal em andamento, quando houver.
-- Caso não exista uma promoção sazonal ativa, mostra a próxima com data oficial cadastrada.
-- Apresenta datas de início e fim e a contagem de dias até começar.
-- Datas ainda não anunciadas oficialmente não são estimadas.
-
-### Jogos em promoção
-- Lista automaticamente as ofertas atuais encontradas pelo coletor.
-- Mostra imagem, nome, AppID, percentual de desconto, preço promocional, preço original e horário da observação.
-- Permite pesquisar pelo nome do jogo.
+### Ofertas com desconto
+- Exibe nome, imagem, AppID, desconto, preço atual, preço original e horário da observação.
+- Permite buscar pelo nome do jogo.
+- Permite filtrar por tipo de jogo e por preço mínimo/máximo.
 - Permite ordenar por maior desconto, menor preço ou observação mais recente.
-- Atualiza os dados automaticamente a cada 60 segundos.
+- Possui paginação e atualiza os dados automaticamente a cada 60 segundos.
 
-A lista de ofertas atuais é mantida separada do histórico de preços. O snapshot do dashboard só é substituído quando as duas fontes de coleta terminam com sucesso; uma falha parcial não apaga a última lista válida.
+### Promoções gratuitas por tempo limitado
+- **Grátis para sempre (Free to Keep):** oferta temporária que concede uma licença permanente quando resgatada dentro do prazo.
+- **Fim de semana grátis (Free Weekend):** acesso temporário; não equivale a receber uma licença permanente.
+- Exibe o preço normal quando informado pela loja e o horário da última observação.
+- Possui busca, filtro por tipo de jogo e paginação.
 
-O sistema conserva o menor preço observado por jogo como agregado persistente. As observações detalhadas de ofertas e preços são limpas diariamente; portanto, não há uma série temporal completa desde a instalação. Nenhum desses dados representa o histórico completo da Steam nem garante o menor preço histórico absoluto.
+### Classificação por tipo de jogo
+A classificação é feita localmente, a partir dos metadados armazenados:
+1. O sistema tenta classificar pelo conjunto de marcadores populares da comunidade Steam.
+2. Quando não encontra um marcador reconhecido, utiliza os gêneros oficiais disponíveis.
+3. Se nenhuma regra corresponder, o jogo aparece como **Outros / Não classificados**.
+
+A classificação não depende de consulta ao IsThereAnyDeal. A integração ITAD não faz parte da versão atual da branch main.
+
+### Snapshots e histórico de preços
+As ofertas com desconto e as promoções gratuitas são mantidas em snapshots independentes. Um snapshot só é substituído quando sua coleta termina com sucesso; falhas parciais preservam a última lista válida.
+
+O sistema mantém o menor preço observado por jogo como agregado persistente. As observações detalhadas de ofertas e preços são limpas periodicamente; portanto, não existe necessariamente uma série temporal completa desde a instalação. Os dados não representam o histórico completo da Steam nem garantem o menor preço histórico absoluto.
 
 ## Bot Discord
 
-O bot foi projetado para funcionar sem configuração complexa. Depois de convidá-lo para o servidor, um administrador escolhe o canal de publicação e controla o serviço com três comandos.
+Depois de convidar o bot, uma pessoa com a permissão **Gerenciar servidor** escolhe o canal e controla as publicações:
 
-| Comando | Quem pode usar | O que faz |
+| Comando | Permissão | Ação |
 |---|---|---|
-| `/iniciar canal:#promocoes` | Usuário com **Gerenciar servidor** | Ativa as publicações naquele servidor e define o canal de destino. |
-| `/pausar` | Usuário com **Gerenciar servidor** | Interrompe as publicações naquele servidor. Mensagens de promoção ainda pendentes na fila são canceladas. |
-| `/retomar` | Usuário com **Gerenciar servidor** | Reativa as publicações no canal que já estava configurado. |
+| /iniciar canal:#promocoes | Gerenciar servidor | Ativa as publicações e define ou atualiza o canal. |
+| /pausar | Gerenciar servidor | Pausa as publicações automáticas naquele servidor. |
+| /retomar | Gerenciar servidor | Reativa as publicações no canal já configurado. |
 
-### O que aparece nas mensagens
+**Importante:** /pausar não apaga nem cancela os itens pendentes. Eles permanecem na fila e deixam de ser elegíveis para envio enquanto o servidor estiver pausado. Ao executar /retomar, os itens pendentes voltam a poder ser processados.
 
-Cada promoção é publicada em um embed com:
-- Nome do jogo e link direto para a página na Steam.
-- Percentual de desconto.
-- Preço promocional em reais.
-- Preço original em reais.
-- Imagem do jogo, quando disponibilizada pela Steam.
-- Identificação de que a oferta é da Steam Brasil.
+O canal fica salvo no banco de dados. Não é necessário executar /iniciar novamente apenas para retomar o serviço.
 
-O bot publica as ofertas encontradas automaticamente, sem exigir que alguém cadastre jogos ou AppIDs. A deduplicação é independente por servidor, para que a configuração de um servidor não impeça a publicação em outro.
+### Conteúdo das publicações
+As mensagens são enviadas em embeds e podem incluir:
+- Nome do jogo e link para a página na Steam.
+- Percentual de desconto e preços em reais.
+- Imagem do jogo, quando disponível.
+- Categorias e marcadores populares, quando disponíveis.
+- Indicação de menor preço observado pelo bot, quando aplicável.
 
-### Configuração necessária no Discord
+As ofertas Free to Keep e Free Weekend recebem mensagens próprias, com a modalidade, preço normal quando informado e data de término quando disponível. A deduplicação é independente por servidor.
 
-Convide o aplicativo usando os escopos:
-- `bot`
-- `applications.commands`
+### Permissões e convite
+Use os escopos OAuth2:
+- bot
+- applications.commands
 
-No canal escolhido, o bot precisa destas permissões:
+No canal escolhido, o bot precisa de:
 - **Visualizar canal** (View Channel).
 - **Enviar mensagens** (Send Messages).
 - **Incorporar links** (Embed Links).
 
-Somente pessoas com a permissão **Gerenciar servidor** podem iniciar, pausar ou retomar o serviço. As respostas de confirmação dos comandos são privadas (ephemeral).
+As confirmações dos comandos são respostas privadas (ephemeral). Apenas membros com **Gerenciar servidor** podem controlar o serviço.
 
-### Exemplo de uso
+## Coleta da Steam
 
-1. No servidor, execute `/iniciar`.
-2. Selecione o canal `#promocoes`.
-3. O bot começa a publicar as novas ofertas encontradas nos ciclos de coleta.
-4. Para interromper temporariamente, execute `/pausar`.
-5. Para voltar a receber, execute `/retomar`.
+Valores padrão:
 
-O canal escolhido fica salvo no banco de dados. Não é necessário executar `/iniciar` novamente apenas para retomar as mensagens. Itens que já estavam na fila permanecem aguardando durante a pausa e voltam a ser elegíveis quando o serviço é retomado.
+| Configuração | Padrão | Descrição |
+|---|---:|---|
+| SCAN_INTERVAL_SECONDS | 900 | Intervalo entre ciclos (15 minutos). |
+| MAX_SCAN_PAGES | 10 | Limite de páginas por fonte paginada. |
+| PAGE_SIZE | 50 | Itens por página. |
+| REQUEST_DELAY_SECONDS | 1.2 | Pausa entre páginas. |
+| STEAM_COUNTRY | br | Região da loja. |
+| STEAM_LANGUAGE | brazilian | Idioma da loja. |
 
-## Coleta de promoções
+O scanner consulta o hub público de Ofertas especiais da Steam, percorre os blocos paginados do content hub e complementa os resultados com buscas públicas em diferentes ordenações e a vitrine de destaques. Os resultados são consolidados por AppID.
 
-Configuração padrão:
-- Intervalo entre ciclos: `SCAN_INTERVAL_SECONDS=900` (15 minutos).
-- Máximo de páginas consultadas: `MAX_SCAN_PAGES=10`.
-- Itens por página: `PAGE_SIZE=50`.
-- Intervalo entre páginas: `REQUEST_DELAY_SECONDS=1.2` segundos.
-- Região da loja: `STEAM_COUNTRY=br`.
-- Idioma: `STEAM_LANGUAGE=brazilian`.
+A coleta de promoções gratuitas utiliza buscas públicas da Steam Store e metadados dos pacotes. O scanner limita a quantidade de candidatos gratuitos processados por ciclo e só classifica uma oferta quando encontra indicadores explícitos nos dados retornados.
 
-O coletor consulta diretamente o hub de Ofertas especiais da Steam (`/specials/`), percorrendo os blocos paginados do content hub `specials/TopSellers/render` e extraindo AppIDs, nomes, preços e descontos dos cards retornados. Essa leitura é complementada pela busca pública de promoções em cinco ordenações independentes — relevância padrão, menor preço, maior preço, avaliações e lançamentos recentes — e pela vitrine de destaques. Os resultados são consolidados por AppID. A paginação do hub respeita `MAX_SCAN_PAGES`, `PAGE_SIZE` e `REQUEST_DELAY_SECONDS`; se o hub falhar, a busca complementar continua disponível. A Steam não oferece uma API pública que garanta a enumeração de 100% de todos os descontos ativos; portanto, a cobertura depende dos dados públicos disponibilizados pela loja. O bot não deve ser interpretado como uma listagem oficial e exaustiva de todo o catálogo.
+A Steam não oferece uma API pública que garanta a enumeração de 100% dos descontos ou de todas as promoções gratuitas ativas. A cobertura depende das informações públicas disponibilizadas pela loja; o projeto não deve ser interpretado como catálogo oficial e exaustivo.
 
-O intervalo de 15 minutos é o padrão. Cada ciclo pode fazer até 75 consultas paginadas (5 ordenações × 15 páginas), com pausa de 1,2 segundo entre páginas. O crawler tolera falhas isoladas, registra varreduras incompletas e preserva o último snapshot confiável quando a cobertura fica abaixo do mínimo. Reduzir o intervalo ou aumentar excessivamente as páginas pode causar limitação de requisições ou instabilidade no acesso à Steam.
+O crawler tolera falhas isoladas, registra varreduras incompletas e preserva o último snapshot confiável quando a cobertura fica abaixo do mínimo esperado. Reduzir excessivamente o intervalo ou aumentar muito a paginação pode provocar limitação de requisições ou instabilidade no acesso à Steam.
 
-### Jogos grátis por tempo limitado
+### SteamDB
+A SteamDB é uma referência visual e funcional, não uma fonte automatizada deste projeto. O bot consulta diretamente a Steam e não extrai páginas da SteamDB. Consulte o [FAQ da SteamDB](https://steamdb.info/faq/) e a documentação oficial de [Free to Keep](https://partner.steamgames.com/doc/marketing/discounts/freetokeep).
 
-Além dos descontos, o scanner consulta a busca pública da Steam Store para identificar ofertas temporariamente gratuitas. Os resultados são separados do snapshot de descontos e exibidos em uma seção própria do dashboard:
+## Painel administrativo e monitoramento
 
-- **Grátis para sempre (Free to Keep):** promoção temporária que concede uma licença permanente quando resgatada durante o período.
-- **Fim de semana grátis (Free Weekend):** acesso temporário para jogar; não equivale a receber o jogo permanentemente.
-- O dashboard mostra o preço normal quando a loja o informa e o horário da última observação.
-- O Discord publica embeds próprios para essas ofertas, com deduplicação por servidor e respeito aos comandos `/iniciar`, `/pausar` e `/retomar`.
+As páginas administrativas exigem autenticação:
+- /login: autenticação do painel.
+- /health: estado do scanner, Discord, PostgreSQL, duração dos ciclos e conectividade.
+- /operations: eventos operacionais recentes, com filtros por origem e severidade.
+- /admin-alerts: alertas ativos e resolvidos, leitura dos alertas e configuração dos limites de detecção.
 
-A detecção usa endpoints públicos da própria Steam Store e os metadados dos pacotes. O scanner consulta até 60 candidatos gratuitos por ciclo para limitar o volume de requisições. Só classifica uma oferta quando encontra indicadores explícitos nos dados retornados. A Steam não oferece um endpoint público documentado que garanta encontrar todas as promoções gratuitas; portanto, a lista pode não ser exaustiva e o horário de término pode não estar disponível.
+O monitor operacional acompanha a disponibilidade do banco, atrasos do scanner, erros consecutivos e conexão do Discord. Os limites de detecção podem ser ajustados na página de alertas.
 
-**SteamDB:** é usada como referência visual e funcional, não como fonte automatizada. A SteamDB informa que não oferece API pública geral e não permite scraping/crawling automatizado. O bot não extrai páginas da SteamDB; consulta diretamente a Steam. Veja o [FAQ da SteamDB](https://steamdb.info/faq/) e a documentação oficial de [Free to Keep](https://partner.steamgames.com/doc/marketing/discounts/freetokeep).
+O endpoint público /healthz é usado pelo Railway para readiness e verifica a conectividade com o banco. Ele não expõe detalhes internos do painel.
 
-## Arquitetura e persistência
+## Arquitetura
 
 - **Python:** aplicação e rotinas assíncronas.
-- **FastAPI:** dashboard e endpoints de saúde.
-- **discord.py:** integração e comandos slash do Discord.
-- **SQLAlchemy async + PostgreSQL:** catálogo, ofertas, snapshots atuais, histórico e estado por servidor.
-- **Discord Outbox:** fila persistente, deduplicação e novas tentativas de entrega.
-- **Docker + Railway:** execução em nuvem.
+- **FastAPI:** dashboard, autenticação e endpoints.
+- **discord.py:** integração e comandos slash.
+- **SQLAlchemy async:** persistência e consultas.
+- **PostgreSQL:** banco recomendado para produção e compartilhamento do estado entre réplicas.
+- **Discord Outbox:** fila durável, deduplicação, agendamento e histórico de tentativas.
+- **Docker + Railway:** empacotamento e execução em nuvem.
 
-O scanner usa um advisory lock do PostgreSQL para evitar que duas instâncias executem simultaneamente o mesmo ciclo de coleta.
+O scanner utiliza um advisory lock do PostgreSQL para impedir que duas instâncias executem simultaneamente o mesmo ciclo. Tarefas de segundo plano são supervisionadas e reiniciadas após encerramentos inesperados.
 
-### Tabelas importantes
+### Principais tabelas
 
-- `games`: catálogo dos jogos encontrados.
-- `offers`: observações de ofertas.
-- `current_promotions`: snapshot da lista de promoções atuais exibida no dashboard.
-- `current_free_promotions`: snapshot independente de ofertas Free to Keep e Free Weekend.
-- `price_history`: histórico de preços observado pelo serviço.
-- `guild_configs`: canal e estado de publicação de cada servidor.
-- `guild_notifications`: controle de duplicidade das publicações por servidor.
-- `discord_outbox` e tabelas auxiliares: fila, agendamento e resultados das tentativas de envio.
+| Tabela | Responsabilidade |
+|---|---|
+| games | Catálogo, categorias, gêneros, marcadores e menor preço observado. |
+| offers | Observações de ofertas e descontos. |
+| price_history | Observações de preços ao longo do tempo. |
+| current_promotions | Snapshot das promoções com desconto atualmente encontradas. |
+| current_free_promotions | Snapshot separado de Free to Keep e Free Weekend. |
+| guild_configs | Canal e estado de publicação de cada servidor Discord. |
+| guild_notifications | Deduplicação das notificações por servidor e jogo/oferta. |
+| discord_outbox | Mensagens persistidas antes do envio. |
+| discord_outbox_state | Agendamento de retentativas e estado de dead-letter. |
+| discord_outbox_attempts | Resultado, duração e classe de erro de cada tentativa. |
+| operational_events | Registro sanitizado de eventos operacionais. |
+| operational_alert_config | Limites configuráveis dos alertas operacionais. |
+| operational_alerts | Alertas ativos e resolvidos. |
+| operational_alert_reads | Estado de leitura dos alertas. |
+| maintenance_state | Estado persistente de rotinas de manutenção. |
+| dashboard_login_attempts | Tentativas de login usadas na limitação de acesso. |
 
-As tabelas são criadas na inicialização. Não apague o PostgreSQL existente ao atualizar o projeto.
+As tabelas são inicializadas pela aplicação. Atualizações não devem apagar o PostgreSQL existente nem executar remoções manuais sem uma migração planejada.
 
-### Entrega de mensagens
+### Entrega e garantias da fila
+As mensagens são gravadas na Outbox antes de qualquer chamada ao Discord. O sistema deduplica publicações por servidor, aplica backoff exponencial limitado e tenta novamente falhas transitórias. Erros permanentes ou itens que atingem o limite de tentativas são marcados como dead-letter.
 
-As mensagens são persistidas antes do envio e processadas pela fila com retentativas e backoff. Erros permanentes ou excesso de tentativas podem levar um item à dead-letter. O Discord não oferece uma chave de idempotência para envio de mensagens; em uma falha de conexão exatamente após o Discord aceitar uma mensagem, mas antes da confirmação local, uma duplicata ainda é possível.
+O Discord não oferece uma chave de idempotência para envio. Se houver falha de conexão exatamente depois de o Discord aceitar a mensagem e antes de a aplicação registrar a confirmação, uma duplicata ainda é possível.
 
 ## Deploy no Railway
 
-1. Conecte o serviço web à branch `main` deste repositório.
-2. Adicione ou mantenha um serviço PostgreSQL no mesmo projeto.
-3. Configure `DATABASE_URL` com a URL do PostgreSQL.
-4. Configure as variáveis de ambiente abaixo.
-5. Gere um domínio público para o serviço web.
-6. O health check público do Railway usa `/healthz`.
+1. Conecte o serviço web ao repositório e à branch main.
+2. Adicione um serviço PostgreSQL ao projeto Railway.
+3. Configure DATABASE_URL com a URL fornecida pelo PostgreSQL.
+4. Configure as variáveis de ambiente necessárias.
+5. Gere um domínio público e inclua-o em ALLOWED_HOSTS.
+6. Configure o health check para /healthz.
+
+Se DISCORD_TOKEN não estiver configurado, o dashboard e o scanner podem iniciar normalmente, mas o bot Discord permanecerá desligado.
 
 ### Variáveis de ambiente
 
-| Variável | Finalidade |
-|---|---|
-| `DISCORD_TOKEN` | Token do bot Discord. |
-| `DATABASE_URL` | Conexão com PostgreSQL. |
-| `DASHBOARD_USERNAME` | Usuário do dashboard. |
-| `DASHBOARD_PASSWORD` | Senha forte do dashboard; não existe senha padrão. |
-| `SESSION_SECRET` | Segredo aleatório de sessão, com pelo menos 32 caracteres. |
-| `COOKIE_SECURE` | Use `true` em produção com HTTPS. |
-| `ALLOWED_HOSTS` | Hosts permitidos, separados por vírgula. Inclua o domínio público do Railway e qualquer domínio personalizado. |
-| `SCAN_INTERVAL_SECONDS` | Intervalo de coleta; padrão 900. |
-| `MAX_SCAN_PAGES` | Limite de páginas; padrão 10. |
-| `PAGE_SIZE` | Itens por página; padrão 50. |
-| `REQUEST_DELAY_SECONDS` | Pausa entre páginas; padrão 1.2. |
-| `STEAM_COUNTRY` | Região da loja; padrão `br`. |
-| `STEAM_LANGUAGE` | Idioma da loja; padrão `brazilian`. |
+As variáveis abaixo correspondem às configurações reconhecidas pela aplicação e ao arquivo .env.example.
 
-Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem iniciar, mas o bot Discord permanecerá desligado.
+| Variável | Finalidade | Padrão / exemplo |
+|---|---|---|
+| DISCORD_TOKEN | Token do bot Discord. | Vazio (bot desligado). |
+| DATABASE_URL | URL de conexão do banco. | PostgreSQL no Railway; SQLite local para desenvolvimento. |
+| DASHBOARD_USERNAME | Usuário administrativo. | admin |
+| DASHBOARD_PASSWORD | Senha administrativa. | Deve ser definida; não use senha padrão. |
+| SESSION_SECRET | Segredo de assinatura das sessões. | Gerado automaticamente; defina um segredo exclusivo com pelo menos 32 caracteres em produção. |
+| COOKIE_SECURE | Exige cookie seguro em HTTPS. | true |
+| ALLOWED_HOSTS | Hosts permitidos, separados por vírgula. | Domínio Railway, localhost, 127.0.0.1. |
+| STEAM_COUNTRY | Região da loja Steam. | br |
+| STEAM_LANGUAGE | Idioma dos dados da loja. | brazilian |
+| SCAN_INTERVAL_SECONDS | Intervalo entre ciclos de coleta. | 900 |
+| MAX_SCAN_PAGES | Limite de páginas consultadas. | 10 |
+| PAGE_SIZE | Itens por página. | 50 |
+| REQUEST_DELAY_SECONDS | Pausa entre páginas. | 1.2 |
+| HTTP_TIMEOUT_SECONDS | Timeout das requisições HTTP. | 25 |
+| APPDETAILS_REQUESTS_PER_WINDOW | Limite de consultas AppDetails por janela. | 120 |
+| APPDETAILS_WINDOW_SECONDS | Duração da janela AppDetails. | 300 |
+| APPDETAILS_MIN_INTERVAL_SECONDS | Intervalo mínimo entre consultas AppDetails. | 2.0 |
+| APPDETAILS_CYCLE_TIMEOUT_SECONDS | Tempo máximo do ciclo AppDetails. | 480 |
+| APPDETAILS_MAX_RETRIES | Número máximo de retentativas AppDetails. | 2 |
+| APPDETAILS_BATCH_PRICES_ENABLED | Habilita consulta em lote de preços. | false |
+| APPDETAILS_BATCH_SIZE | Tamanho máximo do lote de preços. | 5 |
+| HISTORICAL_LOW_ALERTS | Habilita sinalização de menor preço observado. | true |
+| LOG_LEVEL | Nível de log da aplicação. | INFO |
+
+Não compartilhe tokens, senhas ou valores reais de SESSION_SECRET. O arquivo .env.example contém apenas valores de exemplo e deve ser copiado para .env no ambiente local.
 
 ## Segurança
 
-- Use uma senha administrativa forte.
-- Gere um `SESSION_SECRET` aleatório e exclusivo para produção.
-- Mantenha `COOKIE_SECURE=true` quando estiver usando HTTPS.
-- O login possui limitação persistente de tentativas por IP, compartilhada entre réplicas por meio do PostgreSQL.
-- Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
-- Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
+- Defina uma senha administrativa forte e exclusiva.
+- Configure um SESSION_SECRET aleatório e exclusivo para produção.
+- Mantenha COOKIE_SECURE=true em produção com HTTPS.
+- O login limita tentativas por IP e persiste esse controle no banco, compartilhando-o entre réplicas.
+- Hosts HTTP são validados por allowlist; atualize ALLOWED_HOSTS ao usar domínio personalizado.
+- A aplicação aplica cabeçalhos de segurança e mantém a documentação OpenAPI desativada.
 - Requisições que alteram estado validam a origem (Origin/Referer).
-- Nunca envie tokens, senhas ou arquivos `.env` para o GitHub.
+- Nunca envie tokens, senhas ou arquivos .env para o GitHub.
 
 ## Desenvolvimento local
 
 1. Clone o repositório.
-2. Copie `.env.example` para `.env`.
-3. Preencha as variáveis necessárias e configure um PostgreSQL.
-4. Execute:
+2. Copie .env.example para .env.
+3. Configure PostgreSQL ou mantenha SQLite para desenvolvimento local.
+4. Preencha as credenciais necessárias. Para usar o bot localmente, configure DISCORD_TOKEN.
+5. Inicie a aplicação:
 
-```bash
+~~~bash
 docker compose up --build
-```
+~~~
 
-5. Acesse `http://localhost:8000`.
+6. Acesse http://localhost:8000.
 
-## Escopo atual e itens fora da experiência simplificada
+## Escopo atual
 
-A interface ativa concentra-se no painel público de ofertas e na publicação automática por servidor Discord. Cadastro manual de jogos, favoritos, watchlists, alertas individuais de preço, preferências de variação e diagnósticos manuais de permissões não fazem parte do produto e tiveram seus caminhos de execução removidos. Por segurança, a atualização não executa `DROP TABLE`: tabelas legadas que já existam no PostgreSQL permanecem intactas, mas deixam de ser mapeadas ou utilizadas pela aplicação.
+A experiência ativa concentra-se no dashboard público de ofertas, na coleta centralizada e na publicação automática por servidor Discord. Cadastro manual de jogos, favoritos, watchlists, alertas individuais de preço, preferências de variação e diagnósticos manuais de permissões não fazem parte do produto atual e tiveram seus caminhos de execução removidos.
+
+A limpeza do código não executa DROP TABLE. Tabelas legadas que já existam no PostgreSQL permanecem intactas, mas deixam de ser mapeadas ou utilizadas pela aplicação.
+
+A integração com IsThereAnyDeal está fora da branch main até que sua implementação seja revisada e incorporada separadamente.
 
 ## CI
 
-O GitHub Actions executa:
-- Compilação dos módulos Python com `compileall`.
-- Testes automatizados com `pytest`.
+O GitHub Actions executa as verificações automatizadas do projeto, incluindo:
+- Compilação dos módulos Python com compileall.
+- Auditoria de dependências com pip-audit.
+- Testes automatizados com pytest.
+- Smoke test de consulta às ofertas da Steam, quando previsto no workflow.
 
 Workflow: [Python checks](https://github.com/Vagodev/steam-deals-bot/actions/workflows/ci.yml).
 
-
 ## Licença
 
-Este projeto está licenciado sob a **MIT License**. Consulte o arquivo [LICENSE](LICENSE) para ver o texto completo da licença.
+Este projeto está licenciado sob a **MIT License**. Consulte [LICENSE](LICENSE) para ver o texto completo.
