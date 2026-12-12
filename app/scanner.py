@@ -6,7 +6,7 @@ from datetime import timedelta
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import discord
-from sqlalchemy import select, desc, text, delete, and_, or_
+from sqlalchemy import select, desc, text, delete, and_, or_, bindparam, BigInteger
 from app.config import settings
 from app.db import SessionLocal, engine
 from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, DiscordOutbox, utcnow
@@ -416,7 +416,7 @@ _SCANNER_LOCK_OWNER_SQL = text("""
       AND activity.pid <> pg_backend_pid()
     ORDER BY activity.backend_start
     LIMIT 5
-""")
+""").bindparams(bindparam("lock_key", type_=BigInteger()))
 
 
 async def _log_scanner_lock_owner():
