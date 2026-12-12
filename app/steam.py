@@ -551,6 +551,7 @@ class SteamClient:
     async def free_promotions(self, max_items=60):
         """Detecta ofertas temporariamente gratuitas usando endpoints da Steam Store."""
         import re
+        self.last_free_promotions_complete = True
         found = {}
         for page in range(2):
             response = await self.client.get(f"{BASE}/search/results/", params={
@@ -624,7 +625,8 @@ class SteamClient:
                     "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 })
             except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
-                log.warning("Steam AppDetails: validação de ofertas gratuitas interrompida pelo orçamento ou bloqueio.")
+                self.last_free_promotions_complete = False
+                log.warning("Steam AppDetails: validação de ofertas gratuitas interrompida pelo orçamento ou bloqueio; snapshot anterior será preservado.")
                 break
             except Exception:
                 # Um app indisponível não invalida os demais resultados.
