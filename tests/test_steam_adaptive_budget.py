@@ -120,3 +120,46 @@ def test_free_promotions_marks_partial_when_appdetails_is_blocked():
     complete, results = asyncio.run(scenario())
     assert complete is False
     assert results == []
+
+
+
+def test_free_promotions_marks_partial_on_http_429():
+    import httpx
+    from app.steam import SteamClient
+
+    class SearchResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"items_html": '<div data-ds-appid="440"></div>', "total": 1}
+
+    class ThrottledResponse:
+        def raise_for_status(self):
+            request = httpx.Request("GET", "https://store.steampowered.com/api/appdetails")
+            response = httpx.Response(
+                429, headers={"Retry-After": "30"}, request=request,
+            )
+            response.raise_for_status()
+
+    class SearchClient:
+        async def get(self, url, params):
+            if "/search/results/" in url:
+                return SearchResponse()
+            return ThrottledResponse()
+
+        async def aclose(self):
+            return None
+
+    async def scenario():
+        steam = SteamClient()
+        steam.client = SearchClient()
+        results = await steam.free_promotions()
+        rate_limit_events = steam._appdetails_budget.rate_limit_events
+        await steam.close()
+        return steam.last_free_promotions_complete, results, rate_limit_events
+
+    complete, results, rate_limit_events = asyncio.run(scenario())
+    assert complete is False
+    assert results == []
+    assert rate_limit_events == 1
