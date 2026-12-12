@@ -170,6 +170,7 @@ class SteamClient:
                 "store_url": f"https://store.steampowered.com/app/{app_id}/",
                 "categories": [str(x.get("description", "")).strip() for x in item.get("categories", []) if isinstance(x, dict) and x.get("description")],
                 "genres": [str(x.get("description", "")).strip() for x in item.get("genres", []) if isinstance(x, dict) and x.get("description")],
+                "metadata_checked": bool(item.get("metadata_checked", False)),
             }
         except (TypeError, ValueError):
             return None
@@ -339,10 +340,8 @@ class SteamClient:
 
                     page_count = 0
                     checked_ids = getattr(self, "specials_checked_app_ids", set())
+                    candidates = []
                     for item in items:
-                        # A resposta atual do search/results contém nome/logo;
-                        # o AppID vem no caminho da imagem. O preço BRL é validado
-                        # separadamente pelo endpoint oficial appdetails.
                         raw_id = item.get("id") or item.get("appid")
                         if not raw_id:
                             logo = str(item.get("logo") or "")
@@ -355,13 +354,29 @@ class SteamClient:
                         if not app_id or app_id in checked_ids:
                             continue
                         checked_ids.add(app_id)
+                        candidates.append({
+                            "app_id": app_id,
+                            "name": item.get("name") or item.get("title"),
+                            "logo": item.get("logo"),
+                            "tiny_image": item.get("tiny_image"),
+                        })
+
+                    use_batches = settings.appdetails_batch_prices_enabled and len(candidates) > 1
+                    batch_size = settings.appdetails_batch_size if use_batches else 1
+                    for offset in range(0, len(candidates), batch_size):
+                        chunk = candidates[offset:offset + batch_size]
                         if self._crawl_appdetails_requests >= MAX_CRAWL_APPDETAILS_REQUESTS:
                             budget_exhausted = True
                             self.last_crawl_budget_reason = "legacy_request_cap"
                             sweep_complete = False
                             break
                         try:
-                            normalized = await self.app_details(app_id)
+                            if use_batches and len(chunk) > 1:
+                                deals = await self.appdetails_price_batch(chunk)
+                                if getattr(self, "last_batch_failures", 0):
+                                    sweep_complete = False
+                            else:
+                                deals = [await self.app_details(chunk[0]["app_id"])]
                         except AppDetailsBudgetExceeded:
                             budget_exhausted = True
                             self.last_crawl_budget_reason = (
@@ -375,19 +390,24 @@ class SteamClient:
                             break
                         except (httpx.HTTPError, ValueError, TypeError) as exc:
                             sweep_complete = False
-                            log.warning("AppDetails complementar falhou para %s: %s", app_id, type(exc).__name__)
+                            log.warning("AppDetails complementar falhou para lote %s: %s", [x["app_id"] for x in chunk], type(exc).__name__)
                             continue
-                        if not normalized or normalized["discount_percent"] <= 0 or normalized["original_cents"] <= normalized["final_cents"]:
-                            continue
-                        previous = found.get(app_id)
-                        if previous is None or (
-                            normalized["discount_percent"], -normalized["final_cents"]
-                        ) > (
-                            previous["discount_percent"], -previous["final_cents"]
-                        ):
-                            found[app_id] = normalized
-                        page_count += 1
-                    sweep_found += page_count
+
+                        for normalized in deals:
+                            if not normalized or normalized["discount_percent"] <= 0 or normalized["original_cents"] <= normalized["final_cents"]:
+                                continue
+                            app_id = normalized["app_id"]
+                            previous = found.get(app_id)
+                            if previous is None or (
+                                normalized["discount_percent"], -normalized["final_cents"]
+                            ) > (
+                                previous["discount_percent"], -previous["final_cents"]
+                            ):
+                                found[app_id] = normalized
+                            page_count += 1
+                        if self.last_crawl_blocked or budget_exhausted:
+                            break
+
                     if self.last_crawl_blocked or budget_exhausted:
                         break
 
@@ -563,6 +583,114 @@ class SteamClient:
                 await asyncio.sleep(2.0)
             except httpx.RequestError:
                 raise
+
+    async def appdetails_price_batch(self, candidates):
+        """Fetch BRL prices in small batches; enrich incomplete entries individually."""
+        candidates = list(candidates)
+        if not candidates:
+            return []
+        app_ids = [int(item["app_id"]) for item in candidates]
+        if len(app_ids) > settings.appdetails_batch_size or len(set(app_ids)) != len(app_ids):
+            raise ValueError("Lote AppDetails inválido: tamanho ou AppIDs duplicados")
+
+        payload = {}
+        try:
+            async with self._appdetails_budget.inflight_lock:
+                await self._appdetails_budget.acquire()
+                self._crawl_appdetails_requests = getattr(self, "_crawl_appdetails_requests", 0) + 1
+                response = await self.client.get(f"{BASE}/api/appdetails", params={
+                    "appids": ",".join(str(app_id) for app_id in app_ids),
+                    "filters": "price_overview",
+                    "cc": settings.steam_country,
+                    "l": settings.steam_language,
+                })
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+        except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
+            raise
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code if exc.response is not None else 0
+            if status == 429:
+                retry_after = 60.0
+                raw = exc.response.headers.get("Retry-After") if exc.response is not None else None
+                if raw:
+                    try:
+                        retry_after = max(1.0, float(raw))
+                    except (TypeError, ValueError):
+                        from email.utils import parsedate_to_datetime
+                        from datetime import datetime, timezone
+                        try:
+                            retry_after = max(
+                                1.0,
+                                (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds(),
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            pass
+                self._appdetails_budget.defer(retry_after)
+                raise
+            if status == 403:
+                self._appdetails_budget.block("HTTP 403")
+                self.last_crawl_blocked = True
+                raise SteamAppDetailsBlocked("HTTP 403") from exc
+            log.warning("Steam AppDetails batch falhou com HTTP %s; usando fallback individual.", status)
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            log.warning("Steam AppDetails batch falhou (%s); usando fallback individual.", type(exc).__name__)
+
+        results = []
+        self.last_batch_fallbacks = 0
+        self.last_batch_failures = 0
+        for candidate in candidates:
+            app_id = int(candidate["app_id"])
+            entry = payload.get(str(app_id), {}) if isinstance(payload, dict) else {}
+            data = entry.get("data", {}) if isinstance(entry, dict) and entry.get("success") else {}
+            price = data.get("price_overview") if isinstance(data, dict) else None
+            deal = None
+            try:
+                if isinstance(price, dict):
+                    currency = price.get("currency")
+                    if settings.steam_country.lower() == "br" and currency != "BRL":
+                        raise ValueError(f"moeda inesperada no lote: {currency}")
+                    initial = int(price["initial"])
+                    final = int(price["final"])
+                    discount = int(price["discount_percent"])
+                    if initial <= 0 or final < 0 or final > initial or not 0 <= discount <= 100:
+                        raise ValueError("preço ou desconto inválido no lote")
+                    if discount > 0 and final >= initial:
+                        raise ValueError("desconto inconsistente no lote")
+                    expected_discount = round((initial - final) * 100 / initial)
+                    if abs(discount - expected_discount) > 1:
+                        raise ValueError("percentual de desconto inconsistente no lote")
+                    deal = self.normalize({
+                        "id": app_id,
+                        "name": candidate.get("name") or data.get("name"),
+                        "final_price": final,
+                        "original_price": initial,
+                        "discount_percent": discount,
+                        "header_image": candidate.get("tiny_image") or candidate.get("logo") or f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
+                        "metadata_checked": False,
+                    })
+            except (KeyError, TypeError, ValueError):
+                deal = None
+
+            if deal is None:
+                self.last_batch_fallbacks += 1
+                try:
+                    deal = await self.app_details(app_id)
+                except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
+                    raise
+                except (httpx.HTTPError, ValueError, TypeError) as exc:
+                    self.last_batch_failures += 1
+                    log.warning("Fallback AppDetails individual falhou para %s: %s", app_id, type(exc).__name__)
+                    continue
+            if deal:
+                results.append(deal)
+        log.info(
+            "Steam AppDetails batch: appids=%s aceitos=%s fallback_individual=%s falhas=%s.",
+            len(app_ids), len(results), self.last_batch_fallbacks, self.last_batch_failures,
+        )
+        return results
 
     async def game_metadata(self, app_id):
         """Obtém gêneros oficiais e categorias sem depender de o jogo estar em promoção."""
