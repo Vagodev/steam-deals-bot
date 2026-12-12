@@ -300,16 +300,6 @@ async def deliver_pending_outbox(limit=100):
                         if marker is not None:
                             marker.discord_message_id = str(message.id)
                             marker.sent_at = utcnow()
-                    elif notification_type == "guild_price_change" and notification_id:
-                        marker = await session.get(GuildPriceChangeNotification, notification_id)
-                        if marker is not None:
-                            marker.discord_message_id = str(message.id)
-                            marker.sent_at = utcnow()
-                    elif notification_type == "legacy_promotion" and notification_id:
-                        marker = await session.get(Notification, notification_id)
-                        if marker is not None:
-                            marker.discord_message_id = str(message.id)
-                            marker.sent_at = utcnow()
                     await session.commit()
                     delivered += 1
         except Exception as exc:
