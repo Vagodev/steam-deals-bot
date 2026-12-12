@@ -91,8 +91,11 @@ def test_batch_telemetry_counts_requests_appids_and_individual_fallbacks(monkeyp
     client.client = FakeBatchHttpClient()
     client._appdetails_budget = FakeBudget()
     client._crawl_appdetails_requests = 0
+    client._appdetails_individual_requests = 0
+    fallback_appids = []
 
     async def fake_individual_details(app_id):
+        fallback_appids.append(app_id)
         return {
             "app_id": app_id,
             "name": "Counter-Strike",
@@ -112,4 +115,6 @@ def test_batch_telemetry_counts_requests_appids_and_individual_fallbacks(monkeyp
     assert client._appdetails_batch_requests == 1
     assert client._appdetails_batch_appids == 2
     assert client._appdetails_batch_fallbacks == 1
+    assert fallback_appids == [730]
+    # The mocked app_details bypasses the HTTP request layer that increments this counter.
     assert client._appdetails_individual_requests == 0
