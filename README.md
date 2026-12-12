@@ -190,8 +190,6 @@ Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem inici
 - O login possui limitação persistente de tentativas por IP, compartilhada entre réplicas por meio do PostgreSQL.
 - Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
 - Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
-- Hosts HTTP são validados por allowlist; ajuste `ALLOWED_HOSTS` se usar domínio personalizado.
-- Respostas incluem cabeçalhos de proteção e a documentação OpenAPI fica desativada na implantação.
 - Requisições que alteram estado validam a origem (Origin/Referer).
 - Nunca envie tokens, senhas ou arquivos `.env` para o GitHub.
 
@@ -210,7 +208,7 @@ docker compose up --build
 
 ## Escopo atual e itens fora da experiência simplificada
 
-A interface ativa foi reduzida intencionalmente. O uso normal do produto não inclui cadastro de jogos, favoritos, watchlists, alertas individuais de preço, preferências de variação ou comandos administrativos complexos no Discord. Componentes e tabelas legados podem continuar no repositório e no banco por compatibilidade e preservação de dados, mas não fazem parte do fluxo simplificado exposto ao usuário.
+A interface ativa concentra-se no painel público de ofertas e na publicação automática por servidor Discord. Cadastro manual de jogos, favoritos, watchlists, alertas individuais de preço, preferências de variação e diagnósticos manuais de permissões não fazem parte do produto e tiveram seus caminhos de execução removidos. Por segurança, a atualização não executa `DROP TABLE`: tabelas legadas que já existam no PostgreSQL permanecem intactas, mas deixam de ser mapeadas ou utilizadas pela aplicação.
 
 ## CI
 
