@@ -108,7 +108,7 @@ def _game_type_predicate(game_type: str):
 async def persistent_login_retry_after(client_key: str, *, record_failure: bool = False, clear: bool = False) -> int:
     """Read/update a shared login throttle; PostgreSQL advisory locks serialize each client key."""
     now = time.time()
-    client_hash = hashlib.sha256(client_key.encode("utf-8")).hexdigest()
+    client_hash = hmac.new(settings.session_secret.encode("utf-8"), client_key.encode("utf-8"), hashlib.sha256).hexdigest()
     async with SessionLocal() as session:
         if session.bind.dialect.name == "postgresql":
             lock_key = int.from_bytes(
