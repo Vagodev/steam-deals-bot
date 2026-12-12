@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import random
 import httpx
 from app.config import settings
 from app.steam_rate_limit import (
@@ -522,7 +523,8 @@ class SteamClient:
                     log.error("Steam AppDetails respondeu HTTP 403; consultas suspensas pelo restante do ciclo.")
                     raise SteamAppDetailsBlocked("HTTP 403") from exc
                 if 500 <= status <= 599 and retries < settings.appdetails_max_retries:
-                    delay = min(30.0, (2 ** retries) + (0.25 * (retries + 1)))
+                    base_delay = min(30.0, 2 ** retries)
+                    delay = base_delay + random.uniform(0.0, min(1.0, base_delay * 0.2))
                     retries += 1
                     log.warning("Steam AppDetails HTTP %s para AppID %s; tentativa %s após %.2fs.", status, app_id, retries, delay)
                     await asyncio.sleep(delay)
@@ -628,8 +630,14 @@ class SteamClient:
                 self.last_free_promotions_complete = False
                 log.warning("Steam AppDetails: validação de ofertas gratuitas interrompida pelo orçamento ou bloqueio; snapshot anterior será preservado.")
                 break
-            except Exception:
-                # Um app indisponível não invalida os demais resultados.
+            except Exception as exc:
+                # Continue validando os demais candidatos, mas não substitua
+                # o snapshot persistido com uma amostra incompleta.
+                self.last_free_promotions_complete = False
+                log.warning(
+                    "Steam AppDetails falhou ao validar promoção gratuita %s: %s; snapshot anterior será preservado.",
+                    app_id, type(exc).__name__,
+                )
                 continue
             await asyncio.sleep(0.15)
         return promotions
