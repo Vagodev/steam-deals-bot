@@ -2,7 +2,7 @@ import asyncio
 
 from sqlalchemy import UniqueConstraint
 
-from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt
+from app.models import DiscordOutbox, DiscordOutboxState, DiscordOutboxAttempt, GuildConfig
 from app.outbox import (
     build_guild_promotion_payload, enqueue_guild_promotion,
     outbox_backoff_seconds, OUTBOX_MAX_ATTEMPTS,
@@ -135,18 +135,7 @@ def test_outbox_channel_resolution_preserves_underlying_error_class():
     assert outbox_error_code(error) == "Forbidden"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def test_guild_config_contains_only_active_publishing_controls():
+    columns = set(GuildConfig.__table__.columns.keys())
+    assert {"guild_id", "channel_id", "notifications_enabled", "updated_at"} <= columns
+    assert {"min_discount_percent", "notify_free_games"}.isdisjoint(columns)
