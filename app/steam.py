@@ -372,6 +372,8 @@ class SteamClient:
                             found[app_id] = normalized
                         page_count += 1
                     sweep_found += page_count
+                    if self.last_crawl_blocked or budget_exhausted:
+                        break
 
                     total = int(payload.get("total", payload.get("total_count", 0)) or 0)
                     if total and (page + 1) * settings.page_size >= total:
@@ -457,7 +459,7 @@ class SteamClient:
         return list(found.values())
 
     async def _appdetails_payload(self, app_id):
-        """Fetch AppDetails through the shared sliding-window and cycle budget."""
+        """Serialize AppDetails calls through the shared process-wide budget."""
         if not hasattr(self, "_appdetails_budget"):
             self._appdetails_budget = AppDetailsRequestBudget(
                 max_requests=settings.appdetails_requests_per_window,
@@ -465,7 +467,10 @@ class SteamClient:
                 min_interval_seconds=settings.appdetails_min_interval_seconds,
                 cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
             )
+        async with self._appdetails_budget.inflight_lock:
+            return await self._request_appdetails_payload(app_id)
 
+    async def _request_appdetails_payload(self, app_id):
         retries = 0
         timeout_retries = 0
         while True:
