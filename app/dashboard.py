@@ -87,7 +87,7 @@ def _game_type_predicate(game_type: str):
 
     def matches(column, aliases_to_match):
         patterns = {pattern for alias in aliases_to_match for pattern in _tag_search_patterns(alias)}
-        return or_(*(func.lower(column).like(f\'%"{pattern}"%\') for pattern in patterns)) if patterns else None
+        return or_(*(func.lower(column).like('%"' + pattern + '"%') for pattern in patterns)) if patterns else None
 
     any_tag_match = matches(Game.popular_tags, all_aliases)
     if game_type == "other":
