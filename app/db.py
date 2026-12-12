@@ -27,6 +27,10 @@ async def init_db():
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN popular_tags TEXT NOT NULL DEFAULT '[]'"))
             if "genres" not in columns:
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN genres TEXT NOT NULL DEFAULT '[]'"))
+            if "itad_tags" not in columns:
+                sync_conn.execute(text("ALTER TABLE games ADD COLUMN itad_tags TEXT NOT NULL DEFAULT '[]'"))
+            if "itad_checked_at" not in columns:
+                sync_conn.execute(text("ALTER TABLE games ADD COLUMN itad_checked_at TIMESTAMPTZ NULL"))
             if "genres_checked_at" not in columns:
                 sync_conn.execute(text("ALTER TABLE games ADD COLUMN genres_checked_at TIMESTAMPTZ NULL"))
             if "popular_tags_checked_at" not in columns:
