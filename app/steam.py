@@ -27,6 +27,7 @@ class SteamClient:
             cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
         )
         self._crawl_appdetails_requests = 0
+        self._appdetails_payload_cache = {}
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
             headers={
@@ -272,6 +273,7 @@ class SteamClient:
                 cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
             )
         self._appdetails_budget.reset_cycle()
+        self._appdetails_payload_cache = {}
         self.last_crawl_budget_exhausted = False
         self.last_crawl_blocked = False
         self.specials_checked_app_ids = set()
@@ -467,8 +469,18 @@ class SteamClient:
                 min_interval_seconds=settings.appdetails_min_interval_seconds,
                 cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
             )
+        cache = getattr(self, "_appdetails_payload_cache", None)
+        if cache is None:
+            cache = self._appdetails_payload_cache = {}
+        app_id = int(app_id)
+        if app_id in cache:
+            return cache[app_id]
         async with self._appdetails_budget.inflight_lock:
-            return await self._request_appdetails_payload(app_id)
+            if app_id in cache:
+                return cache[app_id]
+            payload = await self._request_appdetails_payload(app_id)
+            cache[app_id] = payload
+            return payload
 
     async def _request_appdetails_payload(self, app_id):
         retries = 0
