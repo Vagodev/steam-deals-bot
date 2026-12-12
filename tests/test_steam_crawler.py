@@ -134,3 +134,24 @@ def test_paginated_specials_fails_only_when_every_sweep_fails(monkeypatch):
     client.client = BrokenClient()
     with pytest.raises(RuntimeError):
         asyncio.run(client.paginated_specials())
+
+
+
+def test_specials_page_respects_per_cycle_appdetails_budget(monkeypatch):
+    monkeypatch.setattr(steam_module, "MAX_CRAWL_APPDETAILS_REQUESTS", 1)
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+    monkeypatch.setattr(steam_module.settings, "request_delay_seconds", 0)
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(steam_module.asyncio, "sleep", no_sleep)
+    client = object.__new__(SteamClient)
+    client.client = FakeHttpClient()
+
+    results, complete = asyncio.run(client.specials_page_batches())
+
+    assert len(results) == 1
+    assert complete is False
+    assert client._crawl_appdetails_requests == 1
+    assert len([call for call in client.client.calls if call[0].endswith("/api/appdetails")]) == 1
