@@ -205,3 +205,51 @@ def test_paginated_crawler_batches_candidates_and_keeps_results(monkeypatch):
     assert all(deal["metadata_checked"] is False for deal in deals)
     assert client._crawl_appdetails_requests == 1
     assert client.last_crawl_complete is True
+
+
+
+def test_batch_http_429_applies_retry_after_cooldown(monkeypatch):
+    import httpx
+    import pytest
+
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+
+    class RateLimitedClient:
+        async def get(self, url, params):
+            request = httpx.Request("GET", url)
+            response = httpx.Response(429, headers={"Retry-After": "17"}, request=request)
+            raise httpx.HTTPStatusError("rate limited", request=request, response=response)
+
+    client = _client(RateLimitedClient())
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(client.appdetails_price_batch([
+            {"app_id": 701, "name": "Game 701"},
+            {"app_id": 702, "name": "Game 702"},
+        ]))
+
+    assert client._appdetails_budget.rate_limit_events == 1
+    assert client._appdetails_budget._cooldown_until >= 17
+
+
+def test_batch_http_403_opens_circuit_breaker(monkeypatch):
+    import httpx
+    import pytest
+    from app.steam_rate_limit import SteamAppDetailsBlocked
+
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+
+    class ForbiddenClient:
+        async def get(self, url, params):
+            request = httpx.Request("GET", url)
+            response = httpx.Response(403, request=request)
+            raise httpx.HTTPStatusError("forbidden", request=request, response=response)
+
+    client = _client(ForbiddenClient())
+    with pytest.raises(SteamAppDetailsBlocked):
+        asyncio.run(client.appdetails_price_batch([
+            {"app_id": 801, "name": "Game 801"},
+            {"app_id": 802, "name": "Game 802"},
+        ]))
+
+    assert client.last_crawl_blocked is True
+    assert client._appdetails_budget.forbidden_events == 1
