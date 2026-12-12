@@ -89,33 +89,6 @@ def _game_type_predicate(game_type: str):
     return not_(combined) if game_type == "other" else combined
 
 
-POPULAR_TAG_CACHE_TTL_SECONDS = 300
-_popular_tag_options_cache: tuple[float, list[str]] = (0.0, [])
-
-
-async def _popular_tag_options(session) -> list[str]:
-    """Cache the global tag vocabulary to avoid scanning every Game on each poll."""
-    global _popular_tag_options_cache
-    expires_at, cached_tags = _popular_tag_options_cache
-    now = time.monotonic()
-    if now < expires_at:
-        return list(cached_tags)
-
-    rows = (await session.execute(
-        select(Game.popular_tags).where(Game.popular_tags.is_not(None))
-    )).scalars().all()
-    tags = set()
-    for raw in rows:
-        try:
-            values = json.loads(raw or "[]")
-        except (TypeError, ValueError):
-            continue
-        if isinstance(values, list):
-            tags.update(str(tag).strip() for tag in values if str(tag).strip())
-
-    result = sorted(tags, key=str.casefold)
-    _popular_tag_options_cache = (now + POPULAR_TAG_CACHE_TTL_SECONDS, result)
-    return list(result)
 
 
 _login_attempts: dict[str, list[float]] = defaultdict(list)
@@ -233,7 +206,7 @@ async def home(request: Request):
 <section><h1>Promoções Steam</h1><div class="muted">Acompanhe as grandes promoções sazonais e todos os descontos encontrados pelo monitoramento.</div></section>
 <div class="hero"><article class="panel sale" id="featured-sale"><div class="sale-tag">Próxima grande promoção Steam</div><h2>Carregando calendário…</h2></article><div class="panel"><h2>Última coleta</h2><div class="stats" id="stats"><div class="stat"><small>Horário da última coleta</small><strong>—</strong></div></div><p class="muted" style="margin:14px 0 0">O coletor atualiza automaticamente, sem precisar cadastrar jogos.</p></div></div>
 <div style="display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap"><div><h2 style="margin-bottom:4px">Todos os jogos em promoção</h2><div class="muted" id="count">Carregando ofertas…</div></div><span class="muted">Atualização automática a cada 60 segundos</span></div>
-<div class="toolbar"><input id="q" type="search" placeholder="Buscar jogo pelo nome"><select id="game-type"><option value="">Todos os tipos de jogo</option></select><select id="popular-tag"><option value="">Todos os marcadores populares</option></select><select id="sort"><option value="discount">Maior desconto</option><option value="price">Menor preço</option><option value="recent">Mais recentes</option></select></div><div class="filters"><div class="filter-box"><label>Preço mínimo</label><input id="min-price" type="range" min="100" max="50000" step="100" value="100"><div class="filter-values"><span>Mínimo</span><strong id="min-price-label">R$ 1,00</strong></div></div><div class="filter-box"><label>Preço máximo</label><input id="max-price" type="range" min="100" max="50000" step="100" value="50000"><div class="filter-values"><span>Máximo</span><strong id="max-price-label">R$ 500,00</strong></div></div></div>
+<div class="toolbar"><input id="q" type="search" placeholder="Buscar jogo pelo nome"><select id="game-type"><option value="">Todos os tipos de jogo</option></select><select id="sort"><option value="discount">Maior desconto</option><option value="price">Menor preço</option><option value="recent">Mais recentes</option></select></div><div class="filters"><div class="filter-box"><label>Preço mínimo</label><input id="min-price" type="range" min="100" max="50000" step="100" value="100"><div class="filter-values"><span>Mínimo</span><strong id="min-price-label">R$ 1,00</strong></div></div><div class="filter-box"><label>Preço máximo</label><input id="max-price" type="range" min="100" max="50000" step="100" value="50000"><div class="filter-values"><span>Máximo</span><strong id="max-price-label">R$ 500,00</strong></div></div></div>
 <div class="table-wrap"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Coletado em</th></tr></thead><tbody id="offers"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div><div class="pagination" id="offers-pagination"><span class="page-info" id="offers-page-info">Página 1</span><div class="pagination-controls"><button class="btn" id="offers-prev" disabled>Anterior</button><button class="btn" id="offers-next" disabled>Próxima</button></div></div>
 <section style="margin-top:30px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap"><div><h2 style="margin-bottom:4px">Jogos grátis por tempo limitado</h2><div class="muted" id="free-count">Carregando ofertas gratuitas…</div></div><span class="muted">Free to Keep e Fim de Semana Grátis</span></div>
 <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Jogo</th><th>Tipo de oferta</th><th>Preço normal</th><th>Termina em</th><th>Coletado em</th></tr></thead><tbody id="free-offers"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div><div class="pagination" id="free-pagination"><span class="page-info" id="free-page-info">Página 1</span><div class="pagination-controls"><button class="btn" id="free-prev" disabled>Anterior</button><button class="btn" id="free-next" disabled>Próxima</button></div></div></section>
@@ -241,13 +214,13 @@ async def home(request: Request):
 <script>
 const PAGE_SIZE=20;let offersPage=1,freePage=1;\nconst fmt=v=>'R$ '+(Number(v||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function renderRows(items){return items.map(x=>'<tr><td data-label="Jogo"><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div><span class="category-tag">🏷️ '+esc((x.popular_tags||[]).slice(0,5).join(' · ')||'Marcadores populares não informados')+'</span><br><span class="category-tag">'+esc((x.categories||[]).slice(0,3).join(' · ')||'Categoria não informada')+'</span><br><span class="category-tag">'+esc((x.game_types||[]).map(t=>t.label).join(' · ')||'Outros / Não classificados')+'</span></div></div></td><td data-label="Desconto" class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td data-label="Preço atual" class="price">'+fmt(x.final_cents)+'</td><td data-label="Preço original"><span class="old">'+fmt(x.original_cents)+'</span></td><td data-label="Coletado em" class="muted">'+esc(x.observed_at)+'</td></tr>').join('')}
-function renderFreeRows(items){return items.map(x=>'<tr><td data-label="Jogo"><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div><span class="category-tag">🏷️ '+esc((x.popular_tags||[]).slice(0,5).join(' · ')||'Marcadores populares não informados')+'</span><br><span class="category-tag">'+esc((x.categories||[]).slice(0,3).join(' · ')||'Categoria não informada')+'</span><br><span class="category-tag">'+esc((x.game_types||[]).map(t=>t.label).join(' · ')||'Outros / Não classificados')+'</span></div></div></td><td data-label="Tipo de oferta" class="discount">'+esc(x.kind_label)+'</td><td data-label="Preço normal" class="price">'+fmt(x.original_cents)+'</td><td data-label="Termina em" class="muted">'+esc(x.ends_at||'Não informado pela Steam')+'</td><td data-label="Coletado em" class="muted">'+esc(x.observed_at)+'</td></tr>').join('')}
-async function loadFreePromotions(){const p=new URLSearchParams({q:document.querySelector('#q').value,popular_tag:document.querySelector('#popular-tag').value,game_type:document.querySelector('#game-type').value,page:String(freePage),page_size:String(PAGE_SIZE)});const r=await fetch('/api/free-promotions?'+p);if(!r.ok)throw Error();const d=await r.json();const pages=Math.max(1,Math.ceil(d.total/PAGE_SIZE));if(freePage>pages){freePage=pages;return loadFreePromotions()}document.querySelector('#free-count').textContent=d.total.toLocaleString('pt-BR')+' ofertas gratuitas encontradas';document.querySelector('#free-offers').innerHTML=d.items.length?renderFreeRows(d.items):'<tr><td colspan="5" class="empty">Nenhuma oferta gratuita temporária identificada no momento.</td></tr>';document.querySelector('#free-page-info').textContent='Página '+freePage+' de '+pages+' · '+d.items.length+' itens nesta página';document.querySelector('#free-prev').disabled=freePage<=1;document.querySelector('#free-next').disabled=freePage>=pages;document.querySelector('#free-pagination').hidden=d.total===0}
+function renderRows(items){return items.map(x=>'<tr><td data-label="Jogo"><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div><span class="category-tag">'+esc((x.categories||[]).slice(0,3).join(' · ')||'Categoria não informada')+'</span><br><span class="category-tag">'+esc((x.game_types||[]).map(t=>t.label).join(' · ')||'Outros / Não classificados')+'</span></div></div></td><td data-label="Desconto" class="discount">'+(x.discount||0)+'%'+(x.is_free?' · GRÁTIS':'')+'</td><td data-label="Preço atual" class="price">'+fmt(x.final_cents)+'</td><td data-label="Preço original"><span class="old">'+fmt(x.original_cents)+'</span></td><td data-label="Coletado em" class="muted">'+esc(x.observed_at)+'</td></tr>').join('')}
+function renderFreeRows(items){return items.map(x=>'<tr><td data-label="Jogo"><div class="game"><img loading="lazy" src="'+esc(x.image||'')+'" alt=""><div><a class="game-name" href="'+esc(x.url)+'" target="_blank" rel="noopener">'+esc(x.name)+'</a><div class="muted">AppID '+x.app_id+'</div><span class="category-tag">'+esc((x.categories||[]).slice(0,3).join(' · ')||'Categoria não informada')+'</span><br><span class="category-tag">'+esc((x.game_types||[]).map(t=>t.label).join(' · ')||'Outros / Não classificados')+'</span></div></div></td><td data-label="Tipo de oferta" class="discount">'+esc(x.kind_label)+'</td><td data-label="Preço normal" class="price">'+fmt(x.original_cents)+'</td><td data-label="Termina em" class="muted">'+esc(x.ends_at||'Não informado pela Steam')+'</td><td data-label="Coletado em" class="muted">'+esc(x.observed_at)+'</td></tr>').join('')}
+async function loadFreePromotions(){const p=new URLSearchParams({q:document.querySelector('#q').value,game_type:document.querySelector('#game-type').value,page:String(freePage),page_size:String(PAGE_SIZE)});const r=await fetch('/api/free-promotions?'+p);if(!r.ok)throw Error();const d=await r.json();const pages=Math.max(1,Math.ceil(d.total/PAGE_SIZE));if(freePage>pages){freePage=pages;return loadFreePromotions()}document.querySelector('#free-count').textContent=d.total.toLocaleString('pt-BR')+' ofertas gratuitas encontradas';document.querySelector('#free-offers').innerHTML=d.items.length?renderFreeRows(d.items):'<tr><td colspan="5" class="empty">Nenhuma oferta gratuita temporária identificada no momento.</td></tr>';document.querySelector('#free-page-info').textContent='Página '+freePage+' de '+pages+' · '+d.items.length+' itens nesta página';document.querySelector('#free-prev').disabled=freePage<=1;document.querySelector('#free-next').disabled=freePage>=pages;document.querySelector('#free-pagination').hidden=d.total===0}
 async function loadSales(){const r=await fetch('/api/sales');const d=await r.json();const e=d.featured;const el=document.querySelector('#featured-sale');if(!e){el.innerHTML='<div class="sale-tag">Calendário Steam</div><h2>Nenhuma grande promoção futura confirmada</h2><div class="muted">Novas datas aparecerão aqui quando forem anunciadas oficialmente.</div>';return}const active=e.status==='active';el.innerHTML='<div class="sale-tag">'+(active?'Grande promoção em andamento':'Próxima grande promoção Steam')+'</div><h2>'+esc(e.name)+'</h2><div class="muted">'+e.start_label+' até '+e.end_label+'</div><div class="countdown">'+(active?'Acontecendo agora':e.days_until+' dias')+'</div><div class="muted">'+(active?'Aproveite os descontos enquanto a promoção está ativa.':'para começar')+' · <a href="'+esc(e.source_url)+'" target="_blank" rel="noopener">Fonte oficial Steamworks</a></div>'}
-async function loadOffers(){const p=new URLSearchParams({page:String(offersPage),page_size:String(PAGE_SIZE),q:document.querySelector('#q').value,sort:document.querySelector('#sort').value,min_price_cents:document.querySelector('#min-price').value,max_price_cents:document.querySelector('#max-price').value,popular_tag:document.querySelector('#popular-tag').value,game_type:document.querySelector('#game-type').value});const r=await fetch('/api/offers?'+p);if(!r.ok)throw Error();const d=await r.json();const pages=Math.max(1,Math.ceil(d.total/PAGE_SIZE));if(offersPage>pages){offersPage=pages;return loadOffers()}const typeSelect=document.querySelector('#game-type');const selectedType=typeSelect.value;typeSelect.innerHTML='<option value="">Todos os tipos de jogo</option>'+(d.game_types||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.label)+'</option>').join('');typeSelect.value=selectedType;const tagSelect=document.querySelector('#popular-tag');const selectedTag=tagSelect.value;tagSelect.innerHTML='<option value="">Todos os marcadores populares</option>'+(d.popular_tags||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');tagSelect.value=selectedTag;document.querySelector('#count').textContent=d.total.toLocaleString('pt-BR')+' jogos em promoção encontrados';document.querySelector('#offers').innerHTML=d.items.length?renderRows(d.items):'<tr><td colspan="5" class="empty">Nenhuma oferta encontrada com esses filtros.</td></tr>';document.querySelector('#offers-page-info').textContent='Página '+offersPage+' de '+pages+' · '+d.items.length+' itens nesta página';document.querySelector('#offers-prev').disabled=offersPage<=1;document.querySelector('#offers-next').disabled=offersPage>=pages;document.querySelector('#offers-pagination').hidden=d.total===0;document.querySelector('#stats').innerHTML='<div class="stat"><small>Horário da última coleta</small><strong style="font-size:15px">'+esc(d.last_scan||'—')+'</strong></div>'}
+async function loadOffers(){const p=new URLSearchParams({page:String(offersPage),page_size:String(PAGE_SIZE),q:document.querySelector('#q').value,sort:document.querySelector('#sort').value,min_price_cents:document.querySelector('#min-price').value,max_price_cents:document.querySelector('#max-price').value,game_type:document.querySelector('#game-type').value});const r=await fetch('/api/offers?'+p);if(!r.ok)throw Error();const d=await r.json();const pages=Math.max(1,Math.ceil(d.total/PAGE_SIZE));if(offersPage>pages){offersPage=pages;return loadOffers()}const typeSelect=document.querySelector('#game-type');const selectedType=typeSelect.value;typeSelect.innerHTML='<option value="">Todos os tipos de jogo</option>'+(d.game_types||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.label)+'</option>').join('');typeSelect.value=selectedType;document.querySelector('#count').textContent=d.total.toLocaleString('pt-BR')+' jogos em promoção encontrados';document.querySelector('#offers').innerHTML=d.items.length?renderRows(d.items):'<tr><td colspan="5" class="empty">Nenhuma oferta encontrada com esses filtros.</td></tr>';document.querySelector('#offers-page-info').textContent='Página '+offersPage+' de '+pages+' · '+d.items.length+' itens nesta página';document.querySelector('#offers-prev').disabled=offersPage<=1;document.querySelector('#offers-next').disabled=offersPage>=pages;document.querySelector('#offers-pagination').hidden=d.total===0;document.querySelector('#stats').innerHTML='<div class="stat"><small>Horário da última coleta</small><strong style="font-size:15px">'+esc(d.last_scan||'—')+'</strong></div>'}
 async function refresh(){try{await Promise.all([loadSales(),loadOffers(),loadFreePromotions()])}catch(_){document.querySelector('#offers').innerHTML='<tr><td colspan="5" class="empty">Não foi possível carregar as ofertas. Tente novamente.</td></tr>'}}
-document.querySelector('#q').addEventListener('input',()=>{offersPage=1;freePage=1;loadOffers().catch(()=>{});loadFreePromotions().catch(()=>{})});document.querySelector('#sort').addEventListener('change',()=>{offersPage=1;loadOffers().catch(()=>{})});document.querySelector('#popular-tag').addEventListener('change',()=>{offersPage=1;freePage=1;loadOffers().catch(()=>{});loadFreePromotions().catch(()=>{})});document.querySelector('#game-type').addEventListener('change',()=>{offersPage=1;freePage=1;loadOffers().catch(()=>{});loadFreePromotions().catch(()=>{})});document.querySelector('#offers-prev').addEventListener('click',()=>{if(offersPage>1){offersPage--;loadOffers().catch(()=>{})}});document.querySelector('#offers-next').addEventListener('click',()=>{offersPage++;loadOffers().catch(()=>{})});document.querySelector('#free-prev').addEventListener('click',()=>{if(freePage>1){freePage--;loadFreePromotions().catch(()=>{})}});document.querySelector('#free-next').addEventListener('click',()=>{freePage++;loadFreePromotions().catch(()=>{})});function updatePriceLabels(){document.querySelector('#min-price-label').textContent=fmt(document.querySelector('#min-price').value);document.querySelector('#max-price-label').textContent=fmt(document.querySelector('#max-price').value)}for(const id of ['min-price','max-price'])document.querySelector('#'+id).addEventListener('input',()=>{const min=document.querySelector('#min-price'),max=document.querySelector('#max-price');if(Number(min.value)>Number(max.value)){if(id==='min-price')max.value=min.value;else min.value=max.value}updatePriceLabels();offersPage=1;loadOffers().catch(()=>{})});updatePriceLabels();refresh();setInterval(refresh,60000);
+document.querySelector('#q').addEventListener('input',()=>{offersPage=1;freePage=1;loadOffers().catch(()=>{});loadFreePromotions().catch(()=>{})});document.querySelector('#sort').addEventListener('change',()=>{offersPage=1;loadOffers().catch(()=>{})});document.querySelector('#game-type').addEventListener('change',()=>{offersPage=1;freePage=1;loadOffers().catch(()=>{});loadFreePromotions().catch(()=>{})});document.querySelector('#offers-prev').addEventListener('click',()=>{if(offersPage>1){offersPage--;loadOffers().catch(()=>{})}});document.querySelector('#offers-next').addEventListener('click',()=>{offersPage++;loadOffers().catch(()=>{})});document.querySelector('#free-prev').addEventListener('click',()=>{if(freePage>1){freePage--;loadFreePromotions().catch(()=>{})}});document.querySelector('#free-next').addEventListener('click',()=>{freePage++;loadFreePromotions().catch(()=>{})});function updatePriceLabels(){document.querySelector('#min-price-label').textContent=fmt(document.querySelector('#min-price').value);document.querySelector('#max-price-label').textContent=fmt(document.querySelector('#max-price').value)}for(const id of ['min-price','max-price'])document.querySelector('#'+id).addEventListener('input',()=>{const min=document.querySelector('#min-price'),max=document.querySelector('#max-price');if(Number(min.value)>Number(max.value)){if(id==='min-price')max.value=min.value;else min.value=max.value}updatePriceLabels();offersPage=1;loadOffers().catch(()=>{})});updatePriceLabels();refresh();setInterval(refresh,60000);
 </script>"""
     return HTMLResponse(shell("Promoções", body))
 
@@ -258,7 +231,7 @@ async def api_sales(request: Request):
 
 
 @router.get("/api/offers")
-async def api_offers(request: Request, q: str = "", sort: str = "discount", popular_tag: str = "", game_type: str = "",
+async def api_offers(request: Request, q: str = "", sort: str = "discount", game_type: str = "",
                      min_price_cents: int = Query(default=100, ge=0, le=100000000),
                      max_price_cents: int = Query(default=50000, ge=0, le=100000000),
                      page: int = Query(default=1, ge=1),
@@ -270,8 +243,6 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", popu
             query = query.where(Game.name.ilike(term))
         low, high = sorted((min_price_cents, max_price_cents))
         query = query.where(CurrentPromotion.final_cents >= low, CurrentPromotion.final_cents <= high)
-        if popular_tag.strip():
-            query = query.where(Game.popular_tags.like('%"' + popular_tag.strip()[:80] + '"%'))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -283,7 +254,6 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", popu
             order = CurrentPromotion.discount_percent.desc()
         rows = (await session.execute(query.order_by(order, CurrentPromotion.observed_at.desc()).offset((page - 1) * page_size).limit(page_size))).all()
         latest_observed = await session.scalar(select(func.max(CurrentPromotion.observed_at)))
-        popular_tags = await _popular_tag_options(session)
     items = []
     for promotion, game in rows:
         observed = promotion.observed_at
@@ -292,17 +262,17 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", popu
         except (TypeError, ValueError):
             game_categories = []
         items.append({"app_id": int(game.app_id), "name": game.name, "image": game.header_image,
-                      "categories": game_categories, "popular_tags": json.loads(game.popular_tags or "[]"),
+                      "categories": game_categories,
                       "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"))],
                       "url": game.store_url, "discount": promotion.discount_percent,
                       "final_cents": promotion.final_cents, "original_cents": promotion.original_cents,
                       "is_free": promotion.is_free,
                       "observed_at": observed.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if observed else ""})
     last_scan = latest_observed.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if latest_observed else None
-    return {"total": total, "page": page, "page_size": page_size, "last_scan": last_scan, "popular_tags": popular_tags, "game_types": [{"value": key, "label": label} for key, label in GAME_TYPE_LABELS.items()], "items": items}
+    return {"total": total, "page": page, "page_size": page_size, "last_scan": last_scan, "game_types": [{"value": key, "label": label} for key, label in GAME_TYPE_LABELS.items()], "items": items}
 
 @router.get("/api/free-promotions")
-async def api_free_promotions(request: Request, q: str = "", popular_tag: str = "", game_type: str = "",
+async def api_free_promotions(request: Request, q: str = "", game_type: str = "",
                               page: int = Query(default=1, ge=1),
                               page_size: int = Query(default=20, ge=1, le=100)):
     async with SessionLocal() as session:
@@ -310,8 +280,6 @@ async def api_free_promotions(request: Request, q: str = "", popular_tag: str = 
         if q.strip():
             term = f"%{q.strip()[:100]}%"
             query = query.where(Game.name.ilike(term))
-        if popular_tag.strip():
-            query = query.where(Game.popular_tags.like('%"' + popular_tag.strip()[:80] + '"%'))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -326,7 +294,6 @@ async def api_free_promotions(request: Request, q: str = "", popular_tag: str = 
             "app_id": int(game.app_id), "name": game.name,
             "image": game.header_image, "url": game.store_url,
             "categories": json.loads(game.categories or "[]"),
-            "popular_tags": json.loads(game.popular_tags or "[]"),
             "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"))],
             "kind": promotion.kind,
             "kind_label": "Grátis para sempre" if promotion.kind == "free_to_keep" else "Fim de semana grátis",
