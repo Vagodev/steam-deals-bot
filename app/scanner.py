@@ -167,27 +167,6 @@ async def _enrich_popular_tags(session, steam, item):
     return tags
 
 
-async def _enrich_itad_tags(session, steam, app_id):
-    """Fetch ITAD tags once per game per 30 days; failures retry after one day."""
-    game = await session.get(Game, int(app_id))
-    if game is None or not settings.itad_api_key:
-        return []
-    if game.itad_checked_at and utcnow() - game.itad_checked_at < timedelta(days=30):
-        try:
-            return json.loads(game.itad_tags or "[]")
-        except (TypeError, ValueError):
-            pass
-    try:
-        tags = await steam.itad_tags(app_id)
-        game.itad_tags = json.dumps(tags, ensure_ascii=False)
-        game.itad_checked_at = utcnow()
-        return tags
-    except Exception as exc:
-        game.itad_checked_at = utcnow() - timedelta(days=29)
-        log.warning("Consulta ITAD falhou para AppID %s: %s", app_id, type(exc).__name__)
-        return []
-
-
 async def _backfill_itad_tags(session, steam, limit=10):
     """Gradually enrich the full catalog, retrying missing/error results daily."""
     if not settings.itad_api_key:
