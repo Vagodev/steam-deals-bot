@@ -80,7 +80,7 @@ def _tag_search_patterns(alias: str) -> set[str]:
 
 def _game_type_predicate(game_type: str):
     aliases = GAME_TYPE_TAGS.get(game_type)
-    from sqlalchemy import not_, or_
+    from sqlalchemy import and_, not_, or_
 
     all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
     all_genres = {alias for values in GAME_TYPE_GENRES.values() for alias in values}
@@ -101,7 +101,7 @@ def _game_type_predicate(game_type: str):
     if selected_genre_match is None:
         return selected_tag_match
     # Genres are a fallback only when no recognized community tag exists.
-    return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match)
+    return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match))
 
 
 
