@@ -23,7 +23,7 @@ class _BatchClient:
 
     async def get(self, url, params):
         self.calls.append((url, dict(params)))
-        app_ids = [int(value) for value in params["appids"].split(",")]
+        app_ids = [int(value) for value in str(params["appids"]).split(",")]
         if len(app_ids) > 1:
             return _Response({
                 str(app_id): {
