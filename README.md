@@ -36,7 +36,7 @@ A coleta é centralizada: pausar as publicações de um servidor **não** interr
 
 ## Dashboard
 
-A página inicial (/ ) é pública e não exige login.
+A página inicial (/) é pública e não exige login.
 
 ### Calendário de grandes promoções
 - Destaca uma promoção sazonal em andamento, quando houver.
@@ -260,13 +260,11 @@ A integração com IsThereAnyDeal está fora da branch main até que sua impleme
 
 ## CI
 
-O GitHub Actions executa as verificações automatizadas do projeto, incluindo:
-- Compilação dos módulos Python com compileall.
-- Auditoria de dependências com pip-audit.
-- Testes automatizados com pytest.
-- Smoke test de consulta às ofertas da Steam, quando previsto no workflow.
+O GitHub Actions executa as seguintes verificações:
+- **Python checks:** instalação e validação das dependências, auditoria com pip-audit, compilação com compileall e testes automatizados com pytest.
+- **Steam Specials live smoke test:** consulta real às ofertas da Steam e validação dos cards retornados.
 
-Workflow: [Python checks](https://github.com/Vagodev/steam-deals-bot/actions/workflows/ci.yml).
+Workflows: [Python checks](https://github.com/Vagodev/steam-deals-bot/actions/workflows/ci.yml) · [Steam Specials live smoke test](https://github.com/Vagodev/steam-deals-bot/actions/workflows/steam-live-smoke.yml).
 
 ## Licença
 
