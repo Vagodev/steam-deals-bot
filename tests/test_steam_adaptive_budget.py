@@ -163,3 +163,45 @@ def test_free_promotions_marks_partial_on_http_429():
     assert complete is False
     assert results == []
     assert rate_limit_events == 1
+
+
+
+def test_appdetails_retries_5xx_with_bounded_jitter(monkeypatch):
+    import httpx
+    from app.steam import SteamClient
+
+    sleeps = []
+    calls = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    class FakeClient:
+        async def get(self, url, params):
+            calls.append(params["appids"])
+            request = httpx.Request("GET", url)
+            if len(calls) == 1:
+                return httpx.Response(503, request=request)
+            return httpx.Response(200, json={
+                str(params["appids"]): {"success": True, "data": {"type": "game"}}
+            }, request=request)
+
+        async def aclose(self):
+            return None
+
+    async def scenario():
+        steam = SteamClient()
+        steam.client = FakeClient()
+        steam._appdetails_budget = AppDetailsRequestBudget(
+            max_requests=10, window_seconds=300, min_interval_seconds=0,
+            cycle_timeout_seconds=30, sleep=fake_sleep,
+        )
+        monkeypatch.setattr("app.steam.random.uniform", lambda low, high: 0.0)
+        payload = await steam._appdetails_payload(440)
+        await steam.close()
+        return payload
+
+    payload = asyncio.run(scenario())
+    assert calls == [440, 440]
+    assert sleeps == [1.0]
+    assert payload["440"]["success"] is True
