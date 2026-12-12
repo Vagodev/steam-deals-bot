@@ -3,11 +3,14 @@ import logging
 import re
 import httpx
 from app.config import settings
+from app.steam_rate_limit import (
+    AppDetailsBudgetExceeded, AppDetailsRequestBudget, SteamAppDetailsBlocked,
+)
 
 BASE = "https://store.steampowered.com"
 log = logging.getLogger(__name__)
-APPDETAILS_MIN_INTERVAL_SECONDS = 1.6  # margem abaixo de 200 requisições por 5 minutos
-MAX_CRAWL_APPDETAILS_REQUESTS = 300  # orçamento por ciclo para evitar varreduras de dezenas de minutos
+APPDETAILS_MIN_INTERVAL_SECONDS = 2.0  # default conservador; configurável por ambiente
+MAX_CRAWL_APPDETAILS_REQUESTS = 300  # teto legado de segurança durante a transição
 
 class SteamClient:
     def __init__(self):
@@ -17,8 +20,12 @@ class SteamClient:
         self._popular_tags_status = {}
         self._steamspy_lock = asyncio.Lock()
         self._steamspy_last_request = 0.0
-        self._appdetails_lock = asyncio.Lock()
-        self._appdetails_last_request = 0.0
+        self._appdetails_budget = AppDetailsRequestBudget(
+            max_requests=settings.appdetails_requests_per_window,
+            window_seconds=settings.appdetails_window_seconds,
+            min_interval_seconds=settings.appdetails_min_interval_seconds,
+            cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+        )
         self._crawl_appdetails_requests = 0
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
@@ -251,6 +258,9 @@ class SteamClient:
         found = {}
         specials_page_complete = False
         self._crawl_appdetails_requests = 0
+        self._appdetails_budget.reset_cycle()
+        self.last_crawl_budget_exhausted = False
+        self.last_crawl_blocked = False
         self.specials_checked_app_ids = set()
         try:
             page_items, specials_page_complete = await self.specials_page_batches()
@@ -418,25 +428,65 @@ class SteamClient:
         return list(found.values())
 
     async def _appdetails_payload(self, app_id):
-        """Fetch appdetails through one conservative, process-wide client limiter."""
-        # Keep tests and integrations that construct the client without __init__
-        # compatible, while normal instances initialize these in __init__.
-        if not hasattr(self, "_appdetails_lock"):
-            self._appdetails_lock = asyncio.Lock()
-            self._appdetails_last_request = 0.0
-        async with self._appdetails_lock:
-            loop = asyncio.get_running_loop()
-            wait = APPDETAILS_MIN_INTERVAL_SECONDS - (loop.time() - self._appdetails_last_request)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            self._appdetails_last_request = loop.time()
-            response = await self.client.get(f"{BASE}/api/appdetails", params={
-                "appids": app_id,
-                "cc": settings.steam_country,
-                "l": settings.steam_language,
-            })
-            response.raise_for_status()
-        return response.json()
+        """Fetch AppDetails through the shared sliding-window and cycle budget."""
+        if not hasattr(self, "_appdetails_budget"):
+            self._appdetails_budget = AppDetailsRequestBudget(
+                max_requests=settings.appdetails_requests_per_window,
+                window_seconds=settings.appdetails_window_seconds,
+                min_interval_seconds=settings.appdetails_min_interval_seconds,
+                cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
+            )
+
+        retries = 0
+        timeout_retries = 0
+        while True:
+            await self._appdetails_budget.acquire()
+            self._crawl_appdetails_requests = getattr(self, "_crawl_appdetails_requests", 0) + 1
+            try:
+                response = await self.client.get(f"{BASE}/api/appdetails", params={
+                    "appids": app_id,
+                    "cc": settings.steam_country,
+                    "l": settings.steam_language,
+                })
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status == 429:
+                    retry_after = 60.0
+                    raw_retry_after = exc.response.headers.get("Retry-After") if exc.response is not None else None
+                    if raw_retry_after:
+                        try:
+                            retry_after = max(1.0, float(raw_retry_after))
+                        except (TypeError, ValueError):
+                            from email.utils import parsedate_to_datetime
+                            from datetime import datetime, timezone
+                            try:
+                                retry_after = max(1.0, (parsedate_to_datetime(raw_retry_after) - datetime.now(timezone.utc)).total_seconds())
+                            except (TypeError, ValueError, OverflowError):
+                                pass
+                    self._appdetails_budget.defer(retry_after)
+                    log.warning("Steam AppDetails respondeu HTTP 429; novas chamadas aguardam %s segundos.", retry_after)
+                    raise
+                if status == 403:
+                    self._appdetails_budget.block("HTTP 403")
+                    self.last_crawl_blocked = True
+                    log.error("Steam AppDetails respondeu HTTP 403; consultas suspensas pelo restante do ciclo.")
+                    raise SteamAppDetailsBlocked("HTTP 403") from exc
+                if 500 <= status <= 599 and retries < settings.appdetails_max_retries:
+                    delay = min(30.0, (2 ** retries) + (0.25 * (retries + 1)))
+                    retries += 1
+                    log.warning("Steam AppDetails HTTP %s para AppID %s; tentativa %s após %.2fs.", status, app_id, retries, delay)
+                    await asyncio.sleep(delay)
+                    continue
+                raise
+            except httpx.TimeoutException:
+                if timeout_retries >= 1:
+                    raise
+                timeout_retries += 1
+                await asyncio.sleep(2.0)
+            except httpx.RequestError:
+                raise
 
     async def game_metadata(self, app_id):
         """Obtém gêneros oficiais e categorias sem depender de o jogo estar em promoção."""
