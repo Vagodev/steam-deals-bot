@@ -1,5 +1,9 @@
 import asyncio
 
+import pytest
+
+from app.steam_rate_limit import AppDetailsBudgetExceeded, AppDetailsRequestBudget
+
 from app.steam import SteamClient
 
 
