@@ -14,6 +14,8 @@ class Game(Base):
     store_url: Mapped[str] = mapped_column(Text)
     categories: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     popular_tags: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    genres: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     popular_tags_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     popular_tags_status: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False)
     lowest_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
