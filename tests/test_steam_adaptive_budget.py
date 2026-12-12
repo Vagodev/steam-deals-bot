@@ -197,6 +197,7 @@ def test_appdetails_retries_5xx_with_bounded_jitter(monkeypatch):
             cycle_timeout_seconds=30, sleep=fake_sleep,
         )
         monkeypatch.setattr("app.steam.random.uniform", lambda low, high: 0.0)
+        monkeypatch.setattr("app.steam.asyncio.sleep", fake_sleep)
         payload = await steam._appdetails_payload(440)
         await steam.close()
         return payload
