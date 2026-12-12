@@ -10,7 +10,6 @@ from app.steam_rate_limit import (
 
 BASE = "https://store.steampowered.com"
 log = logging.getLogger(__name__)
-APPDETAILS_MIN_INTERVAL_SECONDS = 2.0  # default conservador; configurável por ambiente
 MAX_CRAWL_APPDETAILS_REQUESTS = 300  # teto legado de segurança durante a transição
 
 class SteamClient:
