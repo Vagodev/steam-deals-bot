@@ -28,6 +28,10 @@ class SteamClient:
             cycle_timeout_seconds=settings.appdetails_cycle_timeout_seconds,
         )
         self._crawl_appdetails_requests = 0
+        self._appdetails_batch_requests = 0
+        self._appdetails_batch_appids = 0
+        self._appdetails_individual_requests = 0
+        self._appdetails_batch_fallbacks = 0
         self._appdetails_payload_cache = {}
         self.client = httpx.AsyncClient(
             timeout=settings.http_timeout_seconds,
@@ -289,6 +293,10 @@ class SteamClient:
         found = {}
         specials_page_complete = False
         self._crawl_appdetails_requests = 0
+        self._appdetails_batch_requests = 0
+        self._appdetails_batch_appids = 0
+        self._appdetails_individual_requests = 0
+        self._appdetails_batch_fallbacks = 0
         if not hasattr(self, "_appdetails_budget"):
             self._appdetails_budget = AppDetailsRequestBudget(
                 max_requests=settings.appdetails_requests_per_window,
@@ -554,6 +562,7 @@ class SteamClient:
         while True:
             await self._appdetails_budget.acquire()
             self._crawl_appdetails_requests = getattr(self, "_crawl_appdetails_requests", 0) + 1
+            self._appdetails_individual_requests = getattr(self, "_appdetails_individual_requests", 0) + 1
             try:
                 response = await self.client.get(f"{BASE}/api/appdetails", params={
                     "appids": app_id,
@@ -615,6 +624,8 @@ class SteamClient:
             async with self._appdetails_budget.inflight_lock:
                 await self._appdetails_budget.acquire()
                 self._crawl_appdetails_requests = getattr(self, "_crawl_appdetails_requests", 0) + 1
+                self._appdetails_batch_requests = getattr(self, "_appdetails_batch_requests", 0) + 1
+                self._appdetails_batch_appids = getattr(self, "_appdetails_batch_appids", 0) + len(app_ids)
                 response = await self.client.get(f"{BASE}/api/appdetails", params={
                     "appids": ",".join(str(app_id) for app_id in app_ids),
                     "filters": "price_overview",
@@ -693,6 +704,7 @@ class SteamClient:
 
             if deal is None:
                 self.last_batch_fallbacks += 1
+                self._appdetails_batch_fallbacks = getattr(self, "_appdetails_batch_fallbacks", 0) + 1
                 try:
                     deal = await self.app_details(app_id)
                 except (AppDetailsBudgetExceeded, SteamAppDetailsBlocked):
