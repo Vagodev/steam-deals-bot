@@ -28,7 +28,7 @@ Monitor de promoções da **Steam Brasil** com publicação automática no Disco
 4. Cada servidor Discord escolhe um canal e liga, pausa ou retoma suas próprias publicações.
 5. A fila persistente de mensagens permite tentar novamente entregas que falharam temporariamente.
 
-A coleta é centralizada: pausar as mensagens de um servidor **não** interrompe o monitoramento da Steam nem afeta os outros servidores.
+A coleta é centralizada: pausar as mensagens de um servidor **não** interrompe o monitoramento da Steam nem afeta os outros servidores. Quando `ITAD_API_KEY` está configurada, o catálogo também consulta o IsThereAnyDeal pelo Steam AppID e combina as tags retornadas com as tags Steam/SteamSpy para melhorar a classificação e os filtros. A consulta é armazenada por jogo por até 30 dias; falhas são tentadas novamente após um dia.
 
 ## Dashboard
 
@@ -179,6 +179,7 @@ As mensagens são persistidas antes do envio e processadas pela fila com retenta
 | `REQUEST_DELAY_SECONDS` | Pausa entre páginas; padrão 1.2. |
 | `STEAM_COUNTRY` | Região da loja; padrão `br`. |
 | `STEAM_LANGUAGE` | Idioma da loja; padrão `brazilian`. |
+| `ITAD_API_KEY` | Chave opcional da API do IsThereAnyDeal; habilita enriquecimento de tags para jogos sem classificação. |
 
 Se `DISCORD_TOKEN` não estiver configurado, o dashboard e o coletor podem iniciar, mas o bot Discord permanecerá desligado.
 

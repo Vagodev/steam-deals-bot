@@ -167,6 +167,31 @@ async def _enrich_popular_tags(session, steam, item):
     return tags
 
 
+async def _backfill_itad_tags(session, steam, limit=10):
+    """Gradually enrich the full catalog, retrying missing/error results daily."""
+    if not settings.itad_api_key:
+        return 0
+    cutoff = utcnow() - timedelta(days=30)
+    games = (await session.execute(
+        select(Game).where(
+            or_(Game.itad_checked_at.is_(None), Game.itad_checked_at < cutoff),
+        ).order_by(Game.itad_checked_at.asc().nullsfirst(), Game.app_id).limit(limit)
+    )).scalars().all()
+    checked = 0
+    for game in games:
+        try:
+            tags = await steam.itad_tags(game.app_id)
+            game.itad_tags = json.dumps(tags, ensure_ascii=False)
+            game.itad_checked_at = utcnow()
+            checked += 1
+        except Exception as exc:
+            game.itad_checked_at = utcnow() - timedelta(days=29)
+            log.warning("Backfill ITAD falhou para AppID %s: %s", game.app_id, type(exc).__name__)
+    if games:
+        log.info("Backfill ITAD: %s jogos consultados; %s resultados válidos.", len(games), checked)
+    return checked
+
+
 async def _backfill_missing_genres(session, steam, limit=10):
     """Preenche gêneros de jogos já catalogados em lotes pequenos e limitados."""
     cutoff = utcnow() - timedelta(days=30)
@@ -203,10 +228,9 @@ GENRE_BACKFILL_MIN_REMAINING_SECONDS = 30.0
 async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHOT_TAG_ENRICHMENT_LIMIT):
     """Enrich a small metadata batch only after the dashboard snapshot is committed."""
     unique_ids = list(dict.fromkeys(int(app_id) for app_id in app_ids))[:tag_limit]
-    if not unique_ids:
-        return {"tags_checked": 0, "genres_checked": 0}
 
     tags_checked = 0
+    itad_checked = 0
     genres_checked = 0
     async with SessionLocal() as session:
         for app_id in unique_ids:
@@ -218,6 +242,11 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
                     "Enriquecimento secundário de tags falhou para AppID %s: %s",
                     app_id, type(exc).__name__,
                 )
+
+        try:
+            itad_checked = await _backfill_itad_tags(session, steam, limit=10)
+        except Exception:
+            log.exception("Backfill ITAD falhou após atualização do snapshot.")
 
         budget = getattr(steam, "_appdetails_budget", None)
         remaining = getattr(budget, "remaining_seconds", None) if budget is not None else None
@@ -234,8 +263,8 @@ async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHO
         await session.commit()
 
     log.info(
-        "Enriquecimento secundário concluído após snapshot: tags=%s gêneros=%s.",
-        tags_checked, genres_checked,
+        "Enriquecimento secundário concluído após snapshot: tags Steam=%s, consultas ITAD=%s, gêneros=%s.",
+        tags_checked, itad_checked, genres_checked,
     )
     return {"tags_checked": tags_checked, "genres_checked": genres_checked}
 

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from sqlalchemy import select, func, desc, delete, text
+from sqlalchemy import select, func, desc, delete, text, or_
 from starlette.status import HTTP_303_SEE_OTHER
 
 from app.config import settings
@@ -53,9 +53,9 @@ def _normalize_tag(value: str) -> str:
     return " ".join(str(value or "").casefold().replace("-", " ").replace("_", " ").split())
 
 
-def classify_game_types(popular_tags, genres=None) -> list[str]:
-    """Prioriza tags comunitárias; usa gêneros oficiais quando elas não classificam."""
-    tags = {_normalize_tag(tag) for tag in (popular_tags or [])}
+def classify_game_types(popular_tags, genres=None, itad_tags=None) -> list[str]:
+    """Combina tags Steam/SteamSpy/ITAD; usa gêneros oficiais como fallback."""
+    tags = {_normalize_tag(tag) for tag in [*(popular_tags or []), *(itad_tags or [])]}
     matched = [key for key, aliases in GAME_TYPE_TAGS.items()
                if any(_normalize_tag(alias) in tags for alias in aliases)]
     if matched:
@@ -85,22 +85,26 @@ def _game_type_predicate(game_type: str):
     all_aliases = {alias for values in GAME_TYPE_TAGS.values() for alias in values}
     all_genres = {alias for values in GAME_TYPE_GENRES.values() for alias in values}
 
-    def matches(column, aliases_to_match):
+    def matches(columns, aliases_to_match):
         patterns = {pattern for alias in aliases_to_match for pattern in _tag_search_patterns(alias)}
-        return or_(*(func.lower(column).like('%"' + pattern + '"%') for pattern in patterns)) if patterns else None
+        return or_(*(
+            func.lower(column).like('%"' + pattern + '"%')
+            for column in columns for pattern in patterns
+        )) if patterns else None
 
-    any_tag_match = matches(Game.popular_tags, all_aliases)
+    tag_columns = (Game.popular_tags, Game.itad_tags)
+    any_tag_match = matches(tag_columns, all_aliases)
+    any_genre_match = matches((Game.genres,), all_genres)
     if game_type == "other":
-        any_genre_match = matches(Game.genres, all_genres)
         return not_(or_(any_tag_match, any_genre_match))
 
-    selected_tag_match = matches(Game.popular_tags, set(aliases or ()))
-    selected_genre_match = matches(Game.genres, set(GAME_TYPE_GENRES.get(game_type, ())))
+    selected_tag_match = matches(tag_columns, set(aliases or ()))
+    selected_genre_match = matches((Game.genres,), set(GAME_TYPE_GENRES.get(game_type, ())))
     if selected_tag_match is None:
         return selected_genre_match
     if selected_genre_match is None:
         return selected_tag_match
-    # Genres are a fallback only when no recognized community tag exists.
+    # Genres remain a fallback only when no recognized community/ITAD tag exists.
     return or_(selected_tag_match, and_(not_(any_tag_match), selected_genre_match))
 
 
@@ -236,7 +240,7 @@ async def home(request: Request):
 <section><h1>Promoções Steam</h1><div class="muted">Acompanhe as grandes promoções sazonais e todos os descontos encontrados pelo monitoramento.</div></section>
 <div class="hero"><article class="panel sale" id="featured-sale"><div class="sale-tag">Próxima grande promoção Steam</div><h2>Carregando calendário…</h2></article><div class="panel"><h2>Última coleta</h2><div class="stats" id="stats"><div class="stat"><small>Horário da última coleta</small><strong>—</strong></div></div><p class="muted" style="margin:14px 0 0">O coletor atualiza automaticamente, sem precisar cadastrar jogos.</p></div></div>
 <div style="display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap"><div><h2 style="margin-bottom:4px">Todos os jogos em promoção</h2><div class="muted" id="count">Carregando ofertas…</div></div><span class="muted">Atualização automática a cada 60 segundos</span></div>
-<div class="toolbar"><input id="q" type="search" placeholder="Buscar jogo pelo nome"><select id="game-type"><option value="">Todos os tipos de jogo</option></select><select id="sort"><option value="discount">Maior desconto</option><option value="price">Menor preço</option><option value="recent">Mais recentes</option></select></div><div class="filters"><div class="filter-box"><label>Preço mínimo</label><input id="min-price" type="range" min="100" max="50000" step="100" value="100"><div class="filter-values"><span>Mínimo</span><strong id="min-price-label">R$ 1,00</strong></div></div><div class="filter-box"><label>Preço máximo</label><input id="max-price" type="range" min="100" max="50000" step="100" value="50000"><div class="filter-values"><span>Máximo</span><strong id="max-price-label">R$ 500,00</strong></div></div></div>
+<div class="toolbar"><input id="q" type="search" placeholder="Buscar jogo, gênero, categoria ou estilo"><select id="game-type"><option value="">Todos os tipos de jogo</option></select><select id="sort"><option value="discount">Maior desconto</option><option value="price">Menor preço</option><option value="recent">Mais recentes</option></select></div><div class="filters"><div class="filter-box"><label>Preço mínimo</label><input id="min-price" type="range" min="100" max="50000" step="100" value="100"><div class="filter-values"><span>Mínimo</span><strong id="min-price-label">R$ 1,00</strong></div></div><div class="filter-box"><label>Preço máximo</label><input id="max-price" type="range" min="100" max="50000" step="100" value="50000"><div class="filter-values"><span>Máximo</span><strong id="max-price-label">R$ 500,00</strong></div></div></div>
 <div class="table-wrap"><table><thead><tr><th>Jogo</th><th>Desconto</th><th>Preço atual</th><th>Preço original</th><th>Coletado em</th></tr></thead><tbody id="offers"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div><div class="pagination" id="offers-pagination"><span class="page-info" id="offers-page-info">Página 1</span><div class="pagination-controls"><button class="btn" id="offers-prev" disabled>Anterior</button><button class="btn" id="offers-next" disabled>Próxima</button></div></div>
 <section style="margin-top:30px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap"><div><h2 style="margin-bottom:4px">Jogos grátis por tempo limitado</h2><div class="muted" id="free-count">Carregando ofertas gratuitas…</div></div><span class="muted">Free to Keep e Fim de Semana Grátis</span></div>
 <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Jogo</th><th>Tipo de oferta</th><th>Preço normal</th><th>Termina em</th><th>Coletado em</th></tr></thead><tbody id="free-offers"><tr><td colspan="5" class="empty">Carregando…</td></tr></tbody></table></div><div class="pagination" id="free-pagination"><span class="page-info" id="free-page-info">Página 1</span><div class="pagination-controls"><button class="btn" id="free-prev" disabled>Anterior</button><button class="btn" id="free-next" disabled>Próxima</button></div></div></section>
@@ -270,7 +274,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
         query = select(CurrentPromotion, Game).join(Game, Game.app_id == CurrentPromotion.app_id)
         if q.strip():
             term = f"%{q.strip()[:100]}%"
-            query = query.where(Game.name.ilike(term))
+            query = query.where(or_(Game.name.ilike(term), Game.categories.ilike(term), Game.popular_tags.ilike(term), Game.itad_tags.ilike(term), Game.genres.ilike(term)))
         low, high = sorted((min_price_cents, max_price_cents))
         query = query.where(CurrentPromotion.final_cents >= low, CurrentPromotion.final_cents <= high)
         if game_type.strip() in GAME_TYPE_LABELS:
@@ -293,7 +297,7 @@ async def api_offers(request: Request, q: str = "", sort: str = "discount", game
             game_categories = []
         items.append({"app_id": int(game.app_id), "name": game.name, "image": game.header_image,
                       "categories": game_categories,
-                      "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"))],
+                      "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"), json.loads(game.itad_tags or "[]"))],
                       "url": game.store_url, "discount": promotion.discount_percent,
                       "final_cents": promotion.final_cents, "original_cents": promotion.original_cents,
                       "is_free": promotion.is_free,
@@ -309,7 +313,7 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
         query = select(CurrentFreePromotion, Game).join(Game, Game.app_id == CurrentFreePromotion.app_id)
         if q.strip():
             term = f"%{q.strip()[:100]}%"
-            query = query.where(Game.name.ilike(term))
+            query = query.where(or_(Game.name.ilike(term), Game.categories.ilike(term), Game.popular_tags.ilike(term), Game.itad_tags.ilike(term), Game.genres.ilike(term)))
         if game_type.strip() in GAME_TYPE_LABELS:
             query = query.where(_game_type_predicate(game_type.strip()))
         total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -324,7 +328,7 @@ async def api_free_promotions(request: Request, q: str = "", game_type: str = ""
             "app_id": int(game.app_id), "name": game.name,
             "image": game.header_image, "url": game.store_url,
             "categories": json.loads(game.categories or "[]"),
-            "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"))],
+            "game_types": [{"value": key, "label": GAME_TYPE_LABELS[key]} for key in classify_game_types(json.loads(game.popular_tags or "[]"), json.loads(game.genres or "[]"), json.loads(game.itad_tags or "[]"))],
             "kind": promotion.kind,
             "kind_label": "Grátis para sempre" if promotion.kind == "free_to_keep" else "Fim de semana grátis",
             "original_cents": promotion.original_cents, "ends_at": ends_at.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M") if ends_at else None,
