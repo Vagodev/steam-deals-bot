@@ -1,7 +1,7 @@
-from sqlalchemy import select, func, desc
+from sqlalchemy import select
 import json
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models import Game, Offer, PriceObservation, Notification, GuildNotification, utcnow
+from app.models import Game, Offer, PriceObservation, utcnow
 
 def offer_key(item):
     return f'{item["app_id"]}:{item["final_cents"]}:{item["discount_percent"]}'
@@ -36,22 +36,6 @@ async def save_offer(session: AsyncSession, item):
     await session.flush()
     return offer, bool(is_low)
 
-async def should_notify(session, item):
-    key = offer_key(item)
-    result = await session.scalar(select(Notification.id).where(
-        Notification.app_id == item["app_id"], Notification.offer_key == key).limit(1))
-    return result is None
 
-async def record_notification(session, item, message_id):
-    session.add(Notification(app_id=item["app_id"], offer_key=offer_key(item), discord_message_id=message_id))
 
-async def latest_offers(session, limit=30):
-    result = await session.execute(select(Offer, Game).join(Game, Game.app_id == Offer.app_id).order_by(desc(Offer.observed_at)).limit(limit))
-    return result.all()
 
-async def stats(session):
-    return {
-        "games": await session.scalar(select(func.count(Game.app_id))) or 0,
-        "offers": await session.scalar(select(func.count(Offer.id))) or 0,
-        "notifications": (await session.scalar(select(func.count(Notification.id))) or 0) + (await session.scalar(select(func.count(GuildNotification.id))) or 0),
-    }

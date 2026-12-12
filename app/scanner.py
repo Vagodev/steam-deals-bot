@@ -6,131 +6,25 @@ import time
 from datetime import timedelta
 from datetime import datetime
 from zoneinfo import ZoneInfo
-import discord
 from sqlalchemy import select, desc, text, delete, and_, or_, bindparam, BigInteger
 from app.config import settings
 from app.db import SessionLocal, engine
-from app.models import GuildConfig, GuildNotification, PriceAlert, GuildPriceAlert, DashboardWatch, PriceObservation, WatchPriceEvent, GuildWatchedGame, GuildPriceChangePreference, GuildPriceChangeNotification, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, DiscordOutbox, utcnow
+from app.models import GuildConfig, PriceObservation, CurrentPromotion, CurrentFreePromotion, Game, OperationalEvent, MaintenanceState, Offer, DiscordOutbox, utcnow
 from app.steam import SteamClient
-from app.repository import save_offer, offer_key
-from app.discord_bot import bot, build_embed, brl
+from app.repository import save_offer
 from app.health import scan_started, scan_completed, scan_failed, scan_skipped, scan_stopped, record_operational_event
-from app.outbox import enqueue_guild_price_alert, enqueue_guild_promotion, enqueue_guild_price_change, enqueue_guild_free_promotion, enqueue_legacy_promotion, deliver_pending_outbox
+from app.outbox import enqueue_guild_promotion, enqueue_guild_free_promotion, deliver_pending_outbox
 
 log = logging.getLogger(__name__)
 
-async def _get_channel(channel_id: int, cache: dict):
-    if channel_id in cache:
-        return cache[channel_id]
-    channel = bot.get_channel(channel_id)
-    if channel is None:
-        try:
-            channel = await bot.fetch_channel(channel_id)
-        except Exception:
-            log.exception("Canal Discord %s inacessível", channel_id)
-            channel = None
-    cache[channel_id] = channel
-    return channel
-
-async def _guild_already_notified(session, guild_id: int, item) -> bool:
-    row = await session.scalar(select(GuildNotification.id).where(
-        GuildNotification.guild_id == guild_id,
-        GuildNotification.app_id == item["app_id"],
-        GuildNotification.offer_key == offer_key(item),
-    ).limit(1))
-    return row is not None
-
-async def _check_price_alerts(session, item):
-    """Aciona cada alerta ativo uma única vez quando o preço atinge o alvo."""
-    alerts = (await session.execute(select(PriceAlert).where(
-        PriceAlert.app_id == item["app_id"],
-        PriceAlert.enabled.is_(True),
-        PriceAlert.triggered_at.is_(None),
-        PriceAlert.target_cents >= item["final_cents"],
-    ))).scalars().all()
-    for alert in alerts:
-        alert.triggered_at = utcnow()
-        alert.triggered_price_cents = item["final_cents"]
-    return len(alerts)
 
 
-async def _notify_guild_price_alerts(session, item, channel_cache):
-    """Registra alertas de preço no outbox dentro da transação atual."""
-    alerts = (await session.execute(
-        select(GuildPriceAlert, GuildConfig).join(
-            GuildConfig, GuildConfig.guild_id == GuildPriceAlert.guild_id
-        ).where(
-            GuildPriceAlert.app_id == item["app_id"],
-            GuildPriceAlert.enabled.is_(True),
-            GuildPriceAlert.triggered_at.is_(None),
-            GuildPriceAlert.target_cents >= item["final_cents"],
-            GuildConfig.notifications_enabled.is_(True),
-        )
-    )).all()
-    queued = 0
-    for alert, config in alerts:
-        if await enqueue_guild_price_alert(session, alert, config, item):
-            queued += 1
-    return queued
 
 
-async def _record_watch_price_event(session, item, previous, minimum_before):
-    """Registra mudança para jogos acompanhados no painel ou em servidores."""
-    if previous is None or previous.final_cents == item["final_cents"]:
-        return None
-    dashboard_watch = await session.get(DashboardWatch, item["app_id"])
-    guild_watch_exists = await session.scalar(
-        select(GuildWatchedGame.id).where(GuildWatchedGame.app_id == item["app_id"]).limit(1)
-    )
-    if dashboard_watch is None and guild_watch_exists is None:
-        return None
-    if item["final_cents"] < previous.final_cents:
-        event_type = "new_low" if minimum_before is None or item["final_cents"] < minimum_before else "price_drop"
-    else:
-        event_type = "price_rise"
-    event = WatchPriceEvent(
-        app_id=item["app_id"], event_type=event_type,
-        previous_cents=previous.final_cents, current_cents=item["final_cents"],
-    )
-    session.add(event)
-    await session.flush()
-    return event
 
 
-async def _notify_guild_price_change(session, item, event, channel_cache=None):
-    """Enfileira variações por servidor na mesma transação do evento."""
-    if event is None:
-        return 0
-    subscriptions = (await session.execute(
-        select(GuildWatchedGame, GuildConfig, GuildPriceChangePreference)
-        .join(GuildConfig, GuildConfig.guild_id == GuildWatchedGame.guild_id)
-        .outerjoin(GuildPriceChangePreference, GuildPriceChangePreference.guild_id == GuildWatchedGame.guild_id)
-        .where(
-            GuildWatchedGame.app_id == item["app_id"],
-            GuildConfig.notifications_enabled.is_(True),
-        )
-    )).all()
-    queued = 0
-    change_percent = (
-        abs(event.current_cents - event.previous_cents) / event.previous_cents * 100
-        if event.previous_cents > 0 else 100.0
-    )
-    for subscription, config, preference in subscriptions:
-        notify_drops = preference.notify_drops if preference else True
-        notify_new_lows = preference.notify_new_lows if preference else True
-        notify_rises = preference.notify_rises if preference else False
-        min_percent = preference.min_change_percent if preference else 1.0
-        if change_percent < min_percent:
-            continue
-        if event.event_type == "new_low" and not notify_new_lows:
-            continue
-        if event.event_type == "price_drop" and not notify_drops:
-            continue
-        if event.event_type == "price_rise" and not notify_rises:
-            continue
-        if await enqueue_guild_price_change(session, config, item, event):
-            queued += 1
-    return queued
+
+
 
 
 async def _enrich_popular_tags(session, steam, item):
