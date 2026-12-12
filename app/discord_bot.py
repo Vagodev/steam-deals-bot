@@ -82,12 +82,10 @@ async def start_service(interaction: discord.Interaction, canal: discord.TextCha
         config = await session.get(GuildConfig, interaction.guild_id)
         if config is None:
             config = GuildConfig(guild_id=interaction.guild_id, channel_id=canal.id,
-                                 min_discount_percent=0, notify_free_games=True, notifications_enabled=True)
+                                 notifications_enabled=True)
             session.add(config)
         else:
             config.channel_id = canal.id
-            config.min_discount_percent = 0
-            config.notify_free_games = True
             config.notifications_enabled = True
         await session.commit()
     await interaction.response.send_message(
