@@ -31,6 +31,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Experimental AppDetails batch price parity probe
+        run: PYTHONPATH=. python scripts/steam_batch_experiment.py
+
       - name: Query Steam Specials and validate real cards
         run: PYTHONPATH=. python scripts/steam_live_smoke.py
 
