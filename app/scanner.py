@@ -392,10 +392,57 @@ async def _scan_once_unlocked():
 
 
 # PostgreSQL session-level advisory lock: serializa o scanner entre processos/replicas.
-# A conexão é dedicada ao lock durante o ciclo e, após adquiri-lo, é invalidada
-# antes de sair do contexto. Isso força o descarte da sessão física em vez de
-# devolver ao pool uma conexão que possa conservar o advisory lock.
+# A conexão é dedicada ao lock e sempre descartada ao final do ciclo.
 _SCANNER_ADVISORY_LOCK_KEY = 73190420261210
+
+_SCANNER_LOCK_OWNER_SQL = text("""
+    SELECT
+        activity.pid,
+        activity.application_name,
+        activity.backend_start,
+        activity.state,
+        activity.xact_start,
+        activity.query_start,
+        activity.wait_event_type,
+        activity.wait_event,
+        left(activity.query, 300) AS query
+    FROM pg_locks AS locks
+    JOIN pg_stat_activity AS activity ON activity.pid = locks.pid
+    WHERE locks.locktype = 'advisory'
+      AND locks.granted
+      AND locks.classid = ((:lock_key >> 32) & 4294967295)::oid
+      AND locks.objid = (:lock_key & 4294967295)::oid
+      AND locks.objsubid = 1
+      AND activity.pid <> pg_backend_pid()
+    ORDER BY activity.backend_start
+    LIMIT 5
+""")
+
+
+async def _log_scanner_lock_owner():
+    """Registra quem mantém o advisory lock quando outra instância não consegue adquiri-lo."""
+    try:
+        async with engine.connect() as diagnostic_connection:
+            owners = (await diagnostic_connection.execute(
+                _SCANNER_LOCK_OWNER_SQL,
+                {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
+            )).mappings().all()
+        if owners:
+            for owner in owners:
+                log.warning(
+                    "Scanner lock ocupado: pid=%s application_name=%r backend_start=%s "
+                    "state=%s xact_start=%s query_start=%s wait_event=%s/%s query=%r",
+                    owner["pid"], owner["application_name"], owner["backend_start"],
+                    owner["state"], owner["xact_start"], owner["query_start"],
+                    owner["wait_event_type"], owner["wait_event"], owner["query"],
+                )
+        else:
+            log.error(
+                "Scanner lock reportado como ocupado, mas nenhum proprietário correspondente "
+                "foi encontrado em pg_locks (possível encerramento/alternância durante o diagnóstico)."
+            )
+    except Exception:
+        log.exception("Falha ao identificar o proprietário atual do scanner lock.")
 
 
 async def scan_once():
@@ -403,7 +450,17 @@ async def scan_once():
         return await _scan_once_unlocked()
 
     async with engine.connect() as lock_connection:
+        lock_started = time.monotonic()
         try:
+            # Facilita correlacionar o backend do PostgreSQL com o deploy/replica no Railway.
+            import os
+            deployment_id = os.getenv("RAILWAY_DEPLOYMENT_ID", "unknown")
+            replica_id = os.getenv("RAILWAY_REPLICA_ID", "unknown")
+            application_name = f"steam-scanner:{deployment_id}:{replica_id}"[:63]
+            await lock_connection.execute(
+                text("SELECT set_config('application_name', :application_name, false)"),
+                {"application_name": application_name},
+            )
             acquired = await lock_connection.scalar(
                 text("SELECT pg_try_advisory_lock(:lock_key)"),
                 {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
@@ -419,9 +476,19 @@ async def scan_once():
             raise
 
         if not acquired:
-            log.info("Ciclo ignorado: outra instância já mantém o bloqueio do scanner.")
+            log.info(
+                "Ciclo ignorado: scanner lock ocupado; esta instância não iniciou o ciclo "
+                "(deployment=%s replica=%s).",
+                deployment_id, replica_id,
+            )
+            await _log_scanner_lock_owner()
             return {"found": 0, "sent": 0, "skipped": "scanner_lock_held"}
 
+        log.info(
+            "Scanner lock adquirido (deployment=%s replica=%s pid=%s).",
+            deployment_id, replica_id,
+            await lock_connection.scalar(text("SELECT pg_backend_pid()")),
+        )
         try:
             await run_daily_cleanup()
             return await _scan_once_unlocked()
@@ -432,17 +499,35 @@ async def scan_once():
                     {"lock_key": _SCANNER_ADVISORY_LOCK_KEY},
                 )
                 await lock_connection.commit()
-                if not unlocked:
-                    log.error("PostgreSQL informou que o lock do scanner não estava nesta sessão ao liberar.")
+                if unlocked:
+                    log.info(
+                        "Scanner lock liberado explicitamente após %.1f s "
+                        "(deployment=%s replica=%s).",
+                        time.monotonic() - lock_started, deployment_id, replica_id,
+                    )
+                else:
+                    log.error(
+                        "PostgreSQL informou que o scanner lock não estava nesta sessão ao liberar "
+                        "(deployment=%s replica=%s).",
+                        deployment_id, replica_id,
+                    )
             except Exception:
-                log.exception("Não foi possível liberar explicitamente o bloqueio do scanner.")
+                log.exception(
+                    "Não foi possível liberar explicitamente o scanner lock "
+                    "(deployment=%s replica=%s); a conexão será descartada.",
+                    deployment_id, replica_id,
+                )
             finally:
                 # Mesmo que o unlock falhe ou o ciclo seja cancelado, a sessão
-                # física não pode voltar ao pool mantendo um lock de sessão.
+                # física não pode voltar ao pool mantendo o advisory lock.
                 try:
                     await lock_connection.invalidate()
                 except Exception:
-                    log.exception("Não foi possível invalidar a conexão que manteve o lock do scanner.")
+                    log.exception(
+                        "Não foi possível invalidar a conexão que manteve o scanner lock "
+                        "(deployment=%s replica=%s).",
+                        deployment_id, replica_id,
+                    )
 
 async def scanner_loop():
     try:
