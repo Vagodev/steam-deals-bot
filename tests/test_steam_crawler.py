@@ -261,3 +261,42 @@ def test_complete_specials_page_meets_minimum_coverage_when_supplemental_budget_
     # The legacy guard is distinct from the rolling-window and cycle-deadline budgets.
     assert "teto adicional de segurança por quantidade de chamadas" in caplog.text
     assert "cobertura mínima atingida (página /specials completa)" in caplog.text
+
+
+
+def test_specials_page_uses_price_batches_when_enabled(monkeypatch):
+    monkeypatch.setattr(steam_module.settings, "steam_country", "br")
+    monkeypatch.setattr(steam_module.settings, "appdetails_batch_prices_enabled", True)
+    monkeypatch.setattr(steam_module.settings, "appdetails_batch_size", 5)
+
+    client = object.__new__(SteamClient)
+    client.client = FakeHttpClient()
+    client.batch_chunks = []
+
+    async def fake_price_batch(candidates):
+        client.batch_chunks.append([item["app_id"] for item in candidates])
+        client._crawl_appdetails_requests += 1
+        return [
+            {
+                "app_id": item["app_id"],
+                "name": item["name"],
+                "final_cents": 499 if item["app_id"] == 440 else 2999,
+                "original_cents": 999 if item["app_id"] == 440 else 3999,
+                "discount_percent": 50 if item["app_id"] == 440 else 25,
+                "is_free": False,
+                "header_image": item["tiny_image"],
+                "store_url": f"https://store.steampowered.com/app/{item['app_id']}/",
+                "categories": [],
+                "genres": [],
+                "metadata_checked": False,
+            }
+            for item in candidates
+        ]
+
+    client.appdetails_price_batch = fake_price_batch
+    results, complete = asyncio.run(client.specials_page_batches())
+
+    assert complete is True
+    assert client.batch_chunks == [[440, 730]]
+    assert client._crawl_appdetails_requests == 1
+    assert {item["app_id"] for item in results} == {440, 730}
