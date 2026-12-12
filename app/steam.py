@@ -411,7 +411,6 @@ class SteamClient:
                 log.warning(
                     "Crawler Steam: encerrando varreduras complementares (orçamento esgotado=%s, acesso bloqueado=%s).",
                     budget_exhausted, self.last_crawl_blocked,
-                    MAX_CRAWL_APPDETAILS_REQUESTS,
                 )
                 break
 
