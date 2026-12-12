@@ -89,3 +89,34 @@ def test_forbidden_response_blocks_remaining_cycle_requests():
         assert budget.forbidden_events == 1
 
     asyncio.run(scenario())
+
+
+
+def test_free_promotions_marks_partial_when_appdetails_is_blocked():
+    from app.steam import SteamClient
+
+    class SearchResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"items_html": '<div data-ds-appid="440"></div>', "total": 1}
+
+    class SearchClient:
+        async def get(self, url, params):
+            return SearchResponse()
+
+        async def aclose(self):
+            return None
+
+    async def scenario():
+        steam = SteamClient()
+        steam.client = SearchClient()
+        steam._appdetails_budget.block("HTTP 403")
+        results = await steam.free_promotions()
+        await steam.close()
+        return steam.last_free_promotions_complete, results
+
+    complete, results = asyncio.run(scenario())
+    assert complete is False
+    assert results == []
