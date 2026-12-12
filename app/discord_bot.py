@@ -6,7 +6,6 @@ from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
 from app.models import GuildConfig
-from app.steam import SteamClient
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +17,6 @@ def brl(cents):
 class SteamDealsBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=discord.Intents.default())
-        self.steam = SteamClient()
 
     async def setup_hook(self):
         await self.tree.sync()
@@ -34,32 +32,9 @@ class SteamDealsBot(commands.Bot):
         await record_operational_event("discord", "disconnected", "A conexão com o Discord foi interrompida.", "warning")
         log.warning("Conexão com Discord interrompida.")
 
-    async def close(self):
-        await self.steam.close()
-        await super().close()
-
-
 bot = SteamDealsBot()
 
 
-def build_embed(item, historical_low=False):
-    embed = discord.Embed(
-        title=f"🔥 {item['name']}"[:256], url=item["store_url"],
-        description=f"**{item.get('discount_percent', 0)}% OFF** · Steam Brasil",
-        color=0x66C0F4,
-    )
-    embed.add_field(name="Preço promocional", value=f"**{brl(item['final_cents'])}**", inline=True)
-    embed.add_field(name="Preço original", value=brl(item["original_cents"]), inline=True)
-    categories = item.get("categories") or []
-    if categories:
-        embed.add_field(name="🎮 Categoria", value=" · ".join(str(x) for x in categories[:4]), inline=False)
-    popular_tags = item.get("popular_tags") or []
-    if popular_tags:
-        embed.add_field(name="🏷️ Marcadores populares", value=" · ".join(str(x) for x in popular_tags[:8])[:1024], inline=False)
-    if item.get("header_image"):
-        embed.set_image(url=item["header_image"])
-    embed.set_footer(text="Steam Deals Bot · Promoções automáticas · Confira na Steam")
-    return embed
 
 
 def guild_only(interaction: discord.Interaction) -> bool:
