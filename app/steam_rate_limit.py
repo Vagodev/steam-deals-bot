@@ -24,6 +24,7 @@ class AppDetailsRequestBudget:
         self.cycle_timeout_seconds = max(1.0, float(cycle_timeout_seconds))
         self._clock, self._sleep = clock, sleep
         self._lock = asyncio.Lock()
+        self.inflight_lock = asyncio.Lock()
         self._request_times = deque()
         self._last_request_at = None
         self._started_at = self._clock()
