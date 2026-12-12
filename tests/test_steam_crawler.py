@@ -216,6 +216,7 @@ def test_paginated_specials_preserves_partial_results_when_budget_is_exhausted(
 def test_complete_specials_page_meets_minimum_coverage_when_supplemental_budget_runs_out(
     monkeypatch, caplog
 ):
+    caplog.set_level("INFO", logger="app.steam")
     monkeypatch.setattr(steam_module, "MAX_CRAWL_APPDETAILS_REQUESTS", 3)
     monkeypatch.setattr(steam_module.settings, "max_scan_pages", 1)
     monkeypatch.setattr(steam_module.settings, "page_size", 50)
