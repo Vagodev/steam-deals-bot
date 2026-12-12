@@ -228,8 +228,6 @@ GENRE_BACKFILL_MIN_REMAINING_SECONDS = 30.0
 async def _enrich_metadata_after_snapshot(steam, app_ids, tag_limit=POST_SNAPSHOT_TAG_ENRICHMENT_LIMIT):
     """Enrich a small metadata batch only after the dashboard snapshot is committed."""
     unique_ids = list(dict.fromkeys(int(app_id) for app_id in app_ids))[:tag_limit]
-    if not unique_ids:
-        return {"tags_checked": 0, "genres_checked": 0}
 
     tags_checked = 0
     itad_checked = 0
